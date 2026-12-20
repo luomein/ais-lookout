@@ -38,6 +38,37 @@ let coastFills=0
 const coastCtx=new Proxy({fill:()=>coastFills++},{get:(o,k)=>o[k]||(()=>{})})
 drawLand(coastCtx,own,200,v=>pos(v,own))
 assert.ok(coastFills>0)
+assert.deepEqual([1,20,21,100,101,200].map(coastLevel),[0,0,1,1,2,2])
+// Test the actual projected rings, independent of the mock canvas.
+function checkCoast(x,y,nm){
+ const center={x,y},rings=[]
+ let ring
+ const g=new Proxy({moveTo(a,b){ring=[[a,b]];rings.push(ring)},lineTo(a,b){ring.push([a,b])},
+  fill(){g.count=rings.length}}, {get:(o,k)=>o[k]||(()=>{})})
+ const previous=cfg.range
+ cfg.range=nm
+ drawLand(g,center,200,p=>pos(p,center))
+ cfg.range=previous
+ assert.ok(Number.isInteger(g.count),'No tiles at '+[x,y,nm])
+ let inside=false
+ for(const points of rings.slice(0,g.count)){
+  let [u,v]=points.at(-1)
+  for(const [a,b] of points){
+   assert.ok(Number.isFinite(a)&&Number.isFinite(b))
+   if((b>0)!==(v>0)&&a-b*(u-a)/(v-b)>0)inside=!inside
+   u=a;v=b
+  }
+ }
+ return inside
+}
+for(const r of [10,50,150]){
+ for(const [x,y] of [[120.98,23.71],[-122.25,38.45],[150.6,-33.8],[2.35,48.86],[-46.6,-23.5],[31.2,30.05],[25,-82]]){
+  assert.equal(checkCoast(x,y,r),true,'Missing land '+[x,y,r])
+ }
+ assert.equal(checkCoast(-123.35,37.8,r),false)
+}
+for(const x of [179.99,-179.99])checkCoast(x,66.5,150)
+
 cfg.coast=false;refresh();assert.equal(targets.length,13);cfg.coast=true
 const northPoint=targets.find(t=>t.v.id==='416100001')
 orient(true)

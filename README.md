@@ -4,14 +4,14 @@ Single-owner AIS vessel tracking. Each installation has its own database. Everyo
 
 ## Data Source
 
-A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo reads a compatible site.json from a public GitHub repository. See Generic AIS providers below. Select Device GPS for the optional own-transponder exclusion and Taiwan fallback picker, or Vessel MMSI for the feed search. The manual fallback is a display center only.
+A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo reads a compatible site.json from a public GitHub repository. See Generic AIS providers below. Select Device GPS for the optional own-transponder exclusion and worldwide fallback picker, or Vessel MMSI for the feed search. The manual fallback is a display center only.
 
 ### Optional legacy server parser
 
 1. Copy parsers/mpb.mjs to a new standalone module such as parsers/custom.mjs. Export a synchronous function named `parse(data)` using the declaration `export function parse(data) { ... }`. Keep helpers inside the file. Imports, other exports and external dependencies are unsupported.
 2. Return an array of unique vessels. Each row needs `id` (MMSI string, preferably nine digits), `n` (name), `x` (longitude), `y` (latitude). Optional fields are `s` (knots), `c` and `heading` (degrees), `type` (AIS code), `d` (destination) and `time` (Taiwan report time, YYYY/MM/DD HH:mm:ss, required for timed alerts). Use null for unknown numbers.
 3. Set name, endpoint, parser and any non-secret headers in site.json. The server sends an HTTPS GET and passes decoded JSON to the parser. Use only trusted, reviewed parser code. Never commit credentials. The browser receives normalized AIS data via /ais and provider metadata via /source-info.
-4. Restart the local server, or run `node build.mjs` and redeploy. Run `node source-test.mjs` to check provider switching with a temporary offline fixture. Taiwan coastline coverage and Taiwan time formatting remain unchanged. All non-demo providers share the existing live database scope and pins.
+4. Restart the local server, or run `node build.mjs` and redeploy. Run `node source-test.mjs` to check provider switching with a temporary offline fixture. Times are displayed in Taiwan time. All non-demo providers share the existing live database scope and pins.
 
 ## Local SQLite
 
@@ -65,4 +65,8 @@ Open Configuration → Data Source → Git repo, enter a public GitHub URL and c
 
 See [the shared JSON mapping format](IOS-FEEDS.md). The server supports a version 1 mapping or an object in parser. No remote scripts are executed. Legacy repositories without mappings require the installed parser and an approved endpoint. The local deployment can also use a mapping-only site.json. Apply migration 0005_repository_history.sql before upgrading.
 
-The most recently saved source applies across the whole database. Demo traffic stays separate. Keep this deployment private and restrict write access to trusted users. The server makes outbound requests for public HTTPS data, with no redirects and no credentials. Use an internet-only runtime with no access to private networks. The local development server checks the resolved IPv4 address before connecting. Do not place secrets in site.json. Position timestamps display in Taiwan time. Coastlines cover the Taiwan region.
+The most recently saved source applies across the whole database. Demo traffic stays separate. Keep this deployment private and restrict write access to trusted users. The server makes outbound requests for public HTTPS data, with no redirects and no credentials. Use an internet-only runtime with no access to private networks. The local development server checks the resolved IPv4 address before connecting. Do not place secrets in site.json. Position timestamps display in Taiwan time. Coastlines are bundled worldwide.
+
+## Offline world coastlines
+
+Lookout embeds public-domain Natural Earth land polygons at three scales. Up to 20 nm uses 1:10 million, above 20 through 100 nm uses 1:50 million, and above 100 nm uses 1:110 million. Charts and summaries need no external map requests. These generalized outlines can omit small islands, harbor features and recent changes. Use official charts for navigation.
