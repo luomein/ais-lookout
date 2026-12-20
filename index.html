@@ -598,11 +598,16 @@ function render(){
  main.innerHTML=`<section class="pad form"><h2>Configuration</h2><details class=configGroup id=database><summary><span>Database</span><span class=settingValue id=dbBrief></span></summary><div class=row><button type=button onclick="loadUsage()">Refresh usage</button></div><div id=usage role=status></div></details>
  <details class=configGroup><summary><span>Proximity alarm</span><span class=settingValue id=alarmBrief></span></summary>${alarmSettings()}</details>
  <details class=configGroup><summary><span>Data Source</span><span class=settingValue id=simBrief></span></summary>
- <form onsubmit="applySettings(event)">
+ <form onsubmit="saveSource(event)">
  <label>Source <select id=source onchange="settings()"><option value=demo>Demo traffic</option><option value=repo>Git repo</option></select></label>
  <div id=demoOptions><p>Sample vessels move at 3× speed. No live AIS requests are needed.</p>
  <label>Own MMSI <input style="width:160px" id=demoMmsi inputmode=numeric pattern="[0-9]{9}" maxlength=9 required value="${esc(cfg.demoId||(demo()?cfg.id:'416001234'))}"></label></div>
- <div id=repoOptions><p class=small id=repoInfo>Feed configured in site.json</p>
+ <div id=repoOptions>
+ <label hidden>History <select id=repoHistory style="min-width:0;max-width:100%" onchange="if(this.value)document.getElementById('repoUrl').value=this.value"></select></label>
+ <label style="display:block">Git URL
+ <input id=repoUrl type=url required style="width:100%;margin-top:8px" autocomplete=off autocapitalize=none spellcheck=false value="https://github.com/luomein/ais-lookout.git"></label>
+ <p class=small style="overflow-wrap:anywhere">Example · https://github.com/luomein/ais-lookout.git<br>Save to use this public GitHub repository across devices.</p>
+ <p class=small id=repoInfo>Feed configured in site.json</p>
  <label>Center on <select id=positionSource onchange="settings()"><option value=gps>Device GPS</option><option value=ais>Vessel MMSI</option></select></label>
  <div id=gpsIdentity><label>My vessel’s MMSI (optional) <input id=gpsMmsi style="width:160px" inputmode=numeric pattern="[0-9]{9}" maxlength=9 placeholder="9 digits" value="${esc(cfg.gpsMmsi||'')}"></label>
  <p>Use your own transponder’s MMSI to hide its AIS report from Live, recording and proximity alarms. Device GPS remains your position. Leave blank to show all targets.</p>
@@ -612,7 +617,7 @@ function render(){
  <div class="row between wrap" style="margin:10px 0"><output id=picked></output><div class=row><button type=button id=zoomOut aria-label="Zoom out" onclick="zoomPicker(viewport.z/2)">−</button><button type=button id=zoomIn aria-label="Zoom in" onclick="zoomPicker(viewport.z*2)">+</button><button type=button id=clearPoint onclick="draftPoint=null;zoomPicker(1);$('#simSaved').textContent='Save settings to clear the fallback.'">Clear</button></div></div>
  <small>North Up · Natural Earth</small></div></div>
  <div id=options><p>Choose a vessel from the configured feed to follow its reported position.</p><label>Own MMSI <input style="width:160px" id=mmsi inputmode=numeric pattern="[0-9]{9}" required maxlength=9 value="${esc(cfg.mode==='ais'?cfg.id:cfg.feedId||'')}"></label><div id=lookup><input type=search id=query aria-label="Find AIS vessel" placeholder="Search by vessel name or MMSI" oninput="matchesForQuery()"><div class="row wrap alarmFields"><label>Sort <select id=sortBy onchange="matchesForQuery()"><option value=time>Most recent</option><option value=speed>Fastest first</option></select></label><label>船舶種類 <select id=typeFilter onchange="matchesForQuery()"><option value="">All vessel types</option></select></label></div><p id=resultInfo role=status></p><div id=matches></div></div></div><p class=small>Device GPS and Vessel MMSI share pinned vessels. Demo traffic uses separate pins and recordings.</p></div>
- <button class=primary>Save data source</button> <output id=simSaved></output></form></details>
+ <button id=saveSource class=primary>Save data source</button> <output id=simSaved></output></form></details>
  <details class=configGroup><summary><span>AIS refresh interval</span><span class=settingValue id=intervalBrief></span></summary>
  <form onsubmit="event.preventDefault();period($('#configInterval'));settingSummaries();$('#intervalSaved').textContent='Interval saved'">
  <label>Request AIS every <input id=configInterval style="width:96px" type=number min=30 max=3600 required value="${cfg.period}"> seconds</label>
@@ -786,7 +791,55 @@ function liveCenter(){
  if(cfg.mode!=='gps'||own||!cfg.fallback)return own
  return {...cfg.fallback,manual:true,n:'Fallback position'}
 }
+function showRepositories(input,data){
+ const history=$('#repoHistory')
+ history.innerHTML='<option value="">Choose a saved URL</option>'+data.urls.map(url=>'<option>'+esc(url)+'</option>').join('')
+ history.parentElement.hidden=!data.urls.length
+ input.value=data.urls[0]||input.defaultValue
+ $('#repoInfo').textContent=data.name+' · '+data.host+' · site.json → '+data.parser
+}
+async function loadRepositories(input){
+ input.disabled=true
+ try{
+  const response=await fetch('/source-info')
+  const data=await response.json()
+  if(!response.ok||!data.urls)throw Error()
+  if(input.isConnected)showRepositories(input,data)
+ }catch{if(input.isConnected)$('#repoInfo').textContent='Could not load saved URLs. Reopen Configuration to retry.'}
+ finally{if(input.isConnected){input.disabled=false;$('#simSaved').textContent=''}}
+}
+async function saveSource(e){
+ e.preventDefault()
+ if($('#source').value==='demo')return applySettings(e)
+ const input=$('#repoUrl'),button=$('#saveSource'),message=$('#simSaved')
+ if(button.disabled)return
+ if(input.disabled){message.textContent="Loading saved URLs…";return}
+ const gps=$('#positionSource').value==='gps'
+ const id=$(gps?'#gpsMmsi':'#mmsi').value.trim()
+ if((!gps||id)&&(!/^[0-9]{9}$/.test(id)||id==='000000000'))return alert('Enter a nonzero nine-digit MMSI.')
+ button.disabled=true
+ message.textContent='Checking repository…'
+ const url=input.value.trim()
+ try{
+  const response=await fetch('/source-info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})
+  const data=await response.json()
+  if(!response.ok){message.textContent=data.error;return}
+  if(!input.isConnected)return
+  showRepositories(input,data)
+  applySettings(e)
+  if(!gps)lookup()
+ }catch{message.textContent='Could not save data source. Please retry.'}
+ finally{button.disabled=false}
+}
 function settings(){
+ const input=$('#repoUrl')
+ input.required=$('#source').value==='repo'
+ input.type=input.required?'url':'text'
+ if(input.required&&input.dataset&&!input.disabled&&(!input.dataset.loaded||input.dataset.demo==='1')){
+  input.dataset.loaded='1'
+  loadRepositories(input)
+ }
+ if(input.dataset)input.dataset.demo=input.required?'0':'1'
  const demoMode=$('#source').value==='demo',gps=!demoMode&&$('#positionSource').value==='gps'
  $('#demoOptions').hidden=$('#demoMmsi').disabled=!demoMode
  $('#repoOptions').hidden=$('#positionSource').disabled=demoMode
@@ -794,10 +847,6 @@ function settings(){
  $('#options').hidden=$('#lookup').hidden=$('#mmsi').disabled=demoMode||gps
  $('#simSaved').textContent=''
  if(!demoMode){
-  const info=$('#repoInfo')
-  fetch('/source-info').then(r=>r.json()).then(data=>{
-   if(data.name)info.textContent=data.name+' · '+data.host+' · site.json → '+data.parser
-  }).catch(()=>{info.textContent='Feed configured in site.json'})
   if(!gps)lookup()
  }
 }

@@ -1,0 +1,5 @@
+CREATE TABLE repository_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ url TEXT NOT NULL UNIQUE,
+ config TEXT NOT NULL
+);

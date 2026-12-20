@@ -58,3 +58,9 @@ Database usage reports allocated database bytes, including indexes and unused pa
 The SQL migrations in drizzle are shared by SQLite and D1. For a native iOS port, bundle the numbered SQL files and apply them in order to a SQLite file in Application Support. Track the local schema with PRAGMA user_version (1 after 0000, 2 after 0001, 3 after 0002, 4 after 0003, 5 after 0004). Store captured times as Unix milliseconds and MMSIs as strings. Preserve the frame JSON format and pin scopes in worker.mjs. Use a native storage layer for reads and writes. A local iOS file starts independent of the website. Import or sync would be separate features.
 
 Before publishing source, omit deployment-specific project identifiers, private configuration, database files and Git history. Choose a license and review redistribution rights for the MPB data separately. Coastline data derived from [Natural Earth](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/).
+
+### Saved repositories
+
+In Configuration → Data Source → Git repo, enter a public GitHub URL such as https://github.com/luomein/ais-lookout.git and save. The server reads site.json from the default branch on save. Saving again refreshes that snapshot. History is shared across this installation and the most recently saved URL is first. Demo traffic leaves it unchanged. Restrict write access to trusted users.
+
+The parser path must match the installed parser. The endpoint must match the deployed site.json endpoint or an HTTPS URL in its optional allowedEndpoints array. Only the primary endpoint receives the deployment headers. Remote scripts and headers are ignored. Deploy reviewed code to install a new parser. Apply migration 0005_repository_history.sql before upgrading.

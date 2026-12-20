@@ -43,7 +43,7 @@ async function archiveSession(db,source,session,frames,name,reply,days=0){
  ])
  return insert.meta.changes===1?reply({archived:frames}):reply({error:'Session changed'},409)
 }
-let cache,at=0,requestedAt=0
+const feeds=new Map()
 async function tracks(req,db){
  const url=new URL(req.url),q=url.searchParams
  const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}})
@@ -170,19 +170,53 @@ async function tracks(req,db){
   return reply(results.reverse().map(({seq,t,vessels})=>({seq,t,...(shared?JSON.parse(vessels):{vs:JSON.parse(vessels)})})))
  }catch{return reply({error:'Track database unavailable'},503)}
 }
+function compatible(config){
+ return config.parser===site.parser && (config.endpoint===site.endpoint || site.allowedEndpoints?.includes(config.endpoint))
+}
+async function sourceInfo(req,db){
+ const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}})
+ try{
+  if(req.method==='POST'){
+   const origin=req.headers.get('Origin')
+   if((origin&&origin!==new URL(req.url).origin)||!req.headers.get('Content-Type')?.startsWith('application/json'))return reply({error:'Invalid request'},403)
+   const url=(await req.json().catch(()=>null))?.url
+   const match=typeof url==='string'&&/^https:\/\/github\.com\/([a-z0-9-]{1,39})\/([a-z0-9_-][a-z0-9_.-]{0,99}?)(?:\.git)?\/?$/i.exec(url.trim())
+   if(!match)return reply({error:'Enter a public GitHub repository URL without credentials.'},400)
+   const path=(match[1]+'/'+match[2]).toLowerCase()
+   let config
+   try{
+    const result=await fetch('https://raw.githubusercontent.com/'+path+'/HEAD/site.json',{redirect:'error',signal:AbortSignal.timeout(10000)})
+    if(!result.ok)throw Error()
+    config=await result.json()
+   }catch{return reply({error:'Cannot read site.json from the public repository’s default branch.'},422)}
+   if(!config||!compatible(config))return reply({error:'This repository needs a parser or endpoint that this deployment has not enabled.'},422)
+   const {endpoint,parser}=config
+   const name=typeof config.name==='string'?config.name.slice(0,100):path
+   await db.prepare('INSERT OR REPLACE INTO repository_history(url,config) VALUES (?,?)').bind('https://github.com/'+path+'.git',JSON.stringify({name,endpoint,parser})).run()
+  }else if(req.method!=='GET')return reply({error:'Invalid method'},405)
+  const rows=db?(await db.prepare('SELECT url,config FROM repository_history ORDER BY id DESC').all()).results:[]
+  const active=rows.length?JSON.parse(rows[0].config):site
+  return reply({urls:rows.map(row=>row.url),name:active.name,parser:active.parser,host:new URL(active.endpoint).hostname})
+ }catch{return reply({error:'Repository history unavailable.'},503)}
+}
 export default {async fetch(req,env){
  if(new URL(req.url).pathname==='/tracks')return tracks(req,env?.DB)
- if(new URL(req.url).pathname==='/source-info')return Response.json({name:site.name,parser:site.parser,host:new URL(site.endpoint).hostname})
+ if(new URL(req.url).pathname==='/source-info')return sourceInfo(req,env?.DB)
  if(new URL(req.url).pathname!='/ais')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8'}})
  try{
+ const row=env?.DB&&(await env.DB.prepare('SELECT config FROM repository_history ORDER BY id DESC LIMIT 1').all()).results[0]
+ const active=row?JSON.parse(row.config):site
+ if(!compatible(active))throw Error()
  const started=Date.now()
- if(!cache||started-requestedAt>=30000){
- const r=await fetch(site.endpoint,{headers:site.headers||{},signal:AbortSignal.timeout(25000)})
+ const cache=feeds.get(active.endpoint)
+ if(!cache||started-cache.started>=30000){
+ const r=await fetch(active.endpoint,{redirect:"error",headers:active.endpoint===site.endpoint?site.headers||{}:{},signal:AbortSignal.timeout(25000)})
  if(!r.ok)throw Error()
  const v=parse(await r.json()).filter(row=>typeof row?.id==='string'&&/^[0-9]{1,9}$/.test(row.id)&&typeof row.n==='string'&&Number.isFinite(row.x)&&Math.abs(row.x)<=180&&Number.isFinite(row.y)&&Math.abs(row.y)<=90)
  if(!v.length)throw Error()
- if(started>=requestedAt){cache=v;at=Date.now();requestedAt=started}
+ if(started>=(feeds.get(active.endpoint)?.started||0))feeds.set(active.endpoint,{v,at:Date.now(),started})
  }
- return Response.json({at,v:cache,provider:site.name},{headers:{'Cache-Control':'no-store'}})
+ const {at,v}=feeds.get(active.endpoint)
+ return Response.json({at,v,provider:active.name},{headers:{'Cache-Control':'no-store'}})
  }catch{return Response.json({error:'AIS feed unavailable'},{status:502})}
 }}

@@ -118,3 +118,19 @@ console.log('confirmed session deletion passed')
  assert.equal((await status()).days,0)
  console.log('retention checks passed')
 }
+
+const sourceURL='https://localhost/source-info'
+const oldFetch=globalThis.fetch
+try{
+ globalThis.fetch=async url=>{
+  assert.match(url,/^https:\/\/raw\.githubusercontent\.com\/luomein\/(ais-lookout|other)\/HEAD\/site\.json$/)
+  return Response.json({name:'Test',parser:'parsers/mpb.mjs',endpoint:'https://mpbais.motcmpb.gov.tw/aismpb/tools/geojsonais.ashx'})
+ }
+ const first='https://github.com/luomein/ais-lookout.git',second='https://github.com/luomein/other.git'
+ for(const url of [first,second,first.slice(0,-4)])assert.equal((await request(sourceURL,{url})).status,200)
+ assert.equal((await request(sourceURL,{url:'https://secret@github.com/user/repo'})).status,400)
+ globalThis.fetch=async()=>Response.json({parser:'unknown'})
+ assert.equal((await request(sourceURL,{url:second})).status,422)
+ assert.deepEqual((await (await request(sourceURL)).json()).urls,[first,second])
+ console.log('Repository history passed')
+}finally{globalThis.fetch=oldFetch}

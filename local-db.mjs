@@ -22,6 +22,10 @@ export function localDB(path){
   db.exec(fs.readFileSync(new URL('drizzle/0004_retention.sql',import.meta.url),'utf8'))
   db.exec('PRAGMA user_version=5')
  }
+ if(db.prepare('PRAGMA user_version').get().user_version<6){
+  db.exec(fs.readFileSync(new URL('drizzle/0005_repository_history.sql',import.meta.url),'utf8'))
+  db.exec('PRAGMA user_version=6')
+ }
  return {batch(statements){
   db.exec('BEGIN IMMEDIATE')
   try{
