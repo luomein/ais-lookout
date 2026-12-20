@@ -1,15 +1,15 @@
 # Lookout AIS
 
-Single-owner vessel tracking for Taiwan. Each installation has its own database. Everyone with access to an installation can read tracks, including GPS positions, and change shared pins. Keep it private. AIS data may be delayed. Use only for observation.
+Single-owner AIS vessel tracking. Each installation has its own database. Everyone with access to an installation can read tracks, including GPS positions, and change shared pins. Keep it private. AIS data may be delayed. Use only for observation.
 
 ## Data Source
 
-A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo means the feed defined by this deployment's repository. Select Device GPS for the optional own-transponder exclusion and Taiwan fallback picker, or Vessel MMSI for the feed search. The manual fallback is a display center only.
+A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo reads a compatible site.json from a public GitHub repository. See Generic AIS providers below. Select Device GPS for the optional own-transponder exclusion and Taiwan fallback picker, or Vessel MMSI for the feed search. The manual fallback is a display center only.
 
-### Changing providers
+### Optional legacy server parser
 
 1. Copy parsers/mpb.mjs to a new standalone module such as parsers/custom.mjs. Export a synchronous function named `parse(data)` using the declaration `export function parse(data) { ... }`. Keep helpers inside the file. Imports, other exports and external dependencies are unsupported.
-2. Return an array of unique vessels. Each row needs `id` (MMSI string, preferably nine digits), `n` (name), `x` (longitude), `y` (latitude). Optional fields are `s` (knots), `c` and `heading` (degrees), `type` (AIS code), `d` (destination) and `time` (Taiwan report time, YYYY/MM/DD HH:mm:ss, required for vessel search). Use null for unknown numbers.
+2. Return an array of unique vessels. Each row needs `id` (MMSI string, preferably nine digits), `n` (name), `x` (longitude), `y` (latitude). Optional fields are `s` (knots), `c` and `heading` (degrees), `type` (AIS code), `d` (destination) and `time` (Taiwan report time, YYYY/MM/DD HH:mm:ss, required for timed alerts). Use null for unknown numbers.
 3. Set name, endpoint, parser and any non-secret headers in site.json. The server sends an HTTPS GET and passes decoded JSON to the parser. Use only trusted, reviewed parser code. Never commit credentials. The browser receives normalized AIS data via /ais and provider metadata via /source-info.
 4. Restart the local server, or run `node build.mjs` and redeploy. Run `node source-test.mjs` to check provider switching with a temporary offline fixture. Taiwan coastline coverage and Taiwan time formatting remain unchanged. All non-demo providers share the existing live database scope and pins.
 
@@ -59,10 +59,10 @@ The SQL migrations in drizzle are shared by SQLite and D1. For a native iOS port
 
 Before publishing source, omit deployment-specific project identifiers, private configuration, database files and Git history. Choose a license and review redistribution rights for the MPB data separately. Coastline data derived from [Natural Earth](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/).
 
-### Saved repositories
+### Generic AIS providers
 
-In Configuration → Data Source → Git repo, enter a public GitHub URL such as https://github.com/luomein/ais-lookout.git and save. The server reads site.json from the default branch on save. Saving again refreshes that snapshot. History is shared across this installation and the most recently saved URL is first. Demo traffic leaves it unchanged. Restrict write access to trusted users.
+Open Configuration → Data Source → Git repo, enter a public GitHub URL and choose Preview feed. Review the provider, endpoint and terms before confirming. Preview checks real positions without changing the active source. Choose Device GPS or Vessel MMSI and save. Each save reads site.json from the default branch and verifies that the configuration matches the approved preview. Save again to refresh the snapshot.
 
-The parser path must match the installed parser. The endpoint must match the deployed site.json endpoint or an HTTPS URL in its optional allowedEndpoints array. Only the primary endpoint receives the deployment headers. Remote scripts and headers are ignored. Deploy reviewed code to install a new parser. Apply migration 0005_repository_history.sql before upgrading.
+See [the shared JSON mapping format](IOS-FEEDS.md). The server supports a version 1 mapping or an object in parser. No remote scripts are executed. Legacy repositories without mappings require the installed parser and an approved endpoint. The local deployment can also use a mapping-only site.json. Apply migration 0005_repository_history.sql before upgrading.
 
-For the native app, see [iOS provider configuration](IOS-FEEDS.md).
+The most recently saved source applies across the whole database. Demo traffic stays separate. Keep this deployment private and restrict write access to trusted users. The server makes outbound requests for public HTTPS data, with no redirects and no credentials. Use an internet-only runtime with no access to private networks. The local development server checks the resolved IPv4 address before connecting. Do not place secrets in site.json. Position timestamps display in Taiwan time. Coastlines cover the Taiwan region.

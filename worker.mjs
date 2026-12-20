@@ -170,53 +170,135 @@ async function tracks(req,db){
   return reply(results.reverse().map(({seq,t,vessels})=>({seq,t,...(shared?JSON.parse(vessels):{vs:JSON.parse(vessels)})})))
  }catch{return reply({error:'Track database unavailable'},503)}
 }
-function compatible(config){
- return config.parser===site.parser && (config.endpoint===site.endpoint || site.allowedEndpoints?.includes(config.endpoint))
+// Data-only JSON mapping shared by WebKit and the native recording queue.
+function validateMapping(m){
+ const path=p=>typeof p==='string'&&p.length<=180&&/^[\w-]+(?:\.[\w-]+)*$/.test(p)
+ if(!m||m.version!==1||!(m.rows===''||path(m.rows))||!m.fields||
+    !['id','x','y'].every(k=>path(m.fields[k]))||
+    !Object.values(m.fields).every(path)||
+    !['iso','unix','milliseconds','local'].includes(m.timeFormat||'iso')||
+    (m.timeFormat==='local'&&!/^[+-](?:0\d|1[0-4]):[0-5]\d$/.test(m.offset))||
+    !['kn','m/s','km/h'].includes(m.speedUnit||'kn'))throw Error('Invalid AIS mapping in site.json')
+ return m
 }
-async function sourceInfo(req,db){
+function parseMapped(data,m){
+ validateMapping(m)
+ const read=(obj,path)=>path.split('.').reduce((v,k)=>v!=null&&Object.hasOwn(v,k)?v[k]:undefined,obj)
+ const rows=m.rows?read(data,m.rows):data
+ if(!Array.isArray(rows))throw Error('Expected an array of AIS reports')
+ const fleet=new Map()
+ const num=v=>(typeof v==='number'||typeof v==='string'&&v.trim())&&Number.isFinite(+v)?+v:null
+ for(const row of rows){
+  const get=k=>m.fields[k]?read(row,m.fields[k]):undefined
+  const id=String(get('id')??'').trim(),x=num(get('x')),y=num(get('y'))
+  if(!/^\d{1,9}$/.test(id)||!+id||x===null||y===null||Math.abs(x)>180||Math.abs(y)>90)continue
+  const raw=get('time'),t=String(raw??'').trim()
+  let ms=NaN
+  if(m.timeFormat==='unix'||m.timeFormat==='milliseconds'){
+   if(num(raw)!==null)ms=+raw*(m.timeFormat==='unix'?1000:1)
+  }else if(m.timeFormat==='local'&&/^\d{4}[-/]\d\d[-/]\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?$/.test(t)){
+   ms=Date.parse(t.replaceAll('/','-').replace(' ','T')+m.offset)
+  }else if(/(Z|[+-]\d\d:\d\d)$/i.test(t))ms=Date.parse(t)
+  const time=ms>=0&&ms<253402272000000?new Date(ms+28800000).toISOString().slice(0,19).replaceAll('-','/').replace('T',' '):''
+  if(fleet.has(id)&&fleet.get(id).time>time)continue
+  const angle=v=>num(v)!==null&&+v>=0&&+v<360?+v:null
+  const speed=num(get('s'))
+  fleet.set(id,{id,x,y,n:String(get('n')??'').trim().slice(0,100)||id,
+   s:speed===null||speed<0?null:speed*(m.speedUnit==='m/s'?3600/1852:m.speedUnit==='km/h'?1/1.852:1),
+   c:angle(get('c')),heading:angle(get('heading')??get('alternateHeading')),type:typeCode(get('type')),
+   d:String(get('d')??'').slice(0,100),time})
+ }
+ return [...fleet.values()]
+}
+function provider(config,path){
+ const target=new URL(config.endpoint)
+ if(target.protocol!=='https:'||target.username||target.password||target.hash||
+    !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(target.hostname)||/\.(local|internal|localhost)$/.test(target.hostname))
+   throw Error('Use a public HTTPS hostname without credentials.')
+ const headers={}
+ for(const [key,value] of Object.entries(config.headers||{})){
+  if(!['Accept','Referer','X-Requested-With'].includes(key)||typeof value!=='string'||/[\r\n]/.test(value))
+    throw Error('Unsupported request header.')
+  headers[key]=value
+ }
+ const text=(v,defaultValue)=>typeof v==='string'&&v.trim()?v.trim().slice(0,240):defaultValue
+ const mapping=config.mapping??(typeof config.parser==='object'?config.parser:null)
+ // Only a locally installed parser may handle a legacy unmapped configuration.
+ if(mapping)validateMapping(mapping)
+ else if(config.parser!==site.parser||!(target.href===site.endpoint||site.allowedEndpoints?.includes(target.href)))
+  throw Error('Add a version 1 mapping to site.json.')
+ return {name:text(config.name,path),endpoint:target.href,host:target.host,headers,
+  attribution:text(config.attribution,target.host),license:text(config.license,'Terms unspecified'),
+  mapping,parser:mapping?'JSON mapping v1':site.parser}
+}
+async function readJSON(response,limit){
+ if(!response.ok||!response.body)throw Error('HTTP '+response.status)
+ const reader=response.body.getReader(),decoder=new TextDecoder()
+ let size=0,text=''
+ for(;;){
+  const {done,value}=await reader.read()
+  if(done)break
+  size+=value.byteLength
+  if(size>limit){await reader.cancel();throw Error('Response too large')}
+  text+=decoder.decode(value,{stream:true})
+ }
+ return JSON.parse(text+decoder.decode())
+}
+async function snapshot(active,env){
+ const key=JSON.stringify(active),started=Date.now(),cached=feeds.get(key)
+ if(cached&&started-cached.started<30000)return cached
+ const headers=active.mapping?active.headers:active.endpoint===site.endpoint?site.headers||{}:{}
+ const request=env?.publicFeed||fetch
+ const r=await request(active.endpoint,{redirect:'manual',headers,signal:AbortSignal.timeout(25000)})
+ const data=await readJSON(r,24000000)
+ const v=(active.mapping?parseMapped(data,active.mapping):parse(data)).filter(row=>typeof row?.id==='string'&&/^[0-9]{1,9}$/.test(row.id)&&typeof row.n==='string'&&Number.isFinite(row.x)&&Math.abs(row.x)<=180&&Number.isFinite(row.y)&&Math.abs(row.y)<=90)
+ if(!v.length)throw Error('No valid vessel positions')
+ const result={at:Date.now(),v,started,provider:active.name,attribution:active.attribution,license:active.license}
+ if(feeds.size>=3)feeds.delete(feeds.keys().next().value)
+ if(started>=(feeds.get(key)?.started||0))feeds.set(key,result)
+ return result
+}
+async function sourceInfo(req,env){
+ const db=env?.DB
  const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}})
  try{
   if(req.method==='POST'){
    const origin=req.headers.get('Origin')
    if((origin&&origin!==new URL(req.url).origin)||!req.headers.get('Content-Type')?.startsWith('application/json'))return reply({error:'Invalid request'},403)
-   const url=(await req.json().catch(()=>null))?.url
+   const {url,action,approved}=await req.json().catch(()=>null)||{}
    const match=typeof url==='string'&&/^https:\/\/github\.com\/([a-z0-9-]{1,39})\/([a-z0-9_-][a-z0-9_.-]{0,99}?)(?:\.git)?\/?$/i.exec(url.trim())
    if(!match)return reply({error:'Enter a public GitHub repository URL without credentials.'},400)
    const path=(match[1]+'/'+match[2]).toLowerCase()
    let config
    try{
     const result=await fetch('https://raw.githubusercontent.com/'+path+'/HEAD/site.json',{redirect:'manual',signal:AbortSignal.timeout(10000)})
-    if(!result.ok)return reply({error:'GitHub returned HTTP '+result.status+' for site.json. Check that the repository is public and the file is on its default branch.'},422)
-    config=await result.json()
-   }catch(error){console.warn('GitHub source request failed',error.name,error.message);return reply({error:'Cannot read site.json from the public repository’s default branch.'},422)}
-   if(!config||!compatible(config))return reply({error:'This repository needs a parser or endpoint that this deployment has not enabled.'},422)
-   const {endpoint,parser}=config
-   const name=typeof config.name==='string'?config.name.slice(0,100):path
-   await db.prepare('INSERT OR REPLACE INTO repository_history(url,config) VALUES (?,?)').bind('https://github.com/'+path+'.git',JSON.stringify({name,endpoint,parser})).run()
+    config=await readJSON(result,32768)
+   }catch{return reply({error:'Cannot read site.json from the public repository’s default branch.'},422)}
+   let active
+   try{active=provider(config,path)}catch(e){return reply({error:e.message},422)}
+   if(active.host===new URL(req.url).host)return reply({error:'Choose an external AIS provider.'},422)
+   if(action==='inspect')return reply(active)
+   if(!['preview','save'].includes(action)||JSON.stringify(approved)!==JSON.stringify(active))
+    return reply({error:'Review and approve the current configuration first.'},409)
+   let result
+   try{result=await snapshot(active,env)}catch{return reply({error:'No valid AIS reports. Check the endpoint, mapping and feed availability.'},422)}
+   if(action==='preview')return reply(result)
+   await db.prepare('INSERT OR REPLACE INTO repository_history(url,config) VALUES (?,?)').bind('https://github.com/'+path+'.git',JSON.stringify(active)).run()
   }else if(req.method!=='GET')return reply({error:'Invalid method'},405)
   const rows=db?(await db.prepare('SELECT url,config FROM repository_history ORDER BY id DESC').all()).results:[]
   const active=rows.length?JSON.parse(rows[0].config):site
-  return reply({urls:rows.map(row=>row.url),name:active.name,parser:active.parser,host:new URL(active.endpoint).hostname})
+  return reply({urls:rows.map(row=>row.url),name:active.name,parser:active.parser,host:new URL(active.endpoint).hostname,attribution:active.attribution,license:active.license})
  }catch{return reply({error:'Repository history unavailable.'},503)}
 }
 export default {async fetch(req,env){
  if(new URL(req.url).pathname==='/tracks')return tracks(req,env?.DB)
- if(new URL(req.url).pathname==='/source-info')return sourceInfo(req,env?.DB)
+ if(new URL(req.url).pathname==='/source-info')return sourceInfo(req,env)
  if(new URL(req.url).pathname!='/ais')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8'}})
  try{
  const row=env?.DB&&(await env.DB.prepare('SELECT config FROM repository_history ORDER BY id DESC LIMIT 1').all()).results[0]
- const active=row?JSON.parse(row.config):site
- if(!compatible(active))throw Error()
- const started=Date.now()
- const cache=feeds.get(active.endpoint)
- if(!cache||started-cache.started>=30000){
- const r=await fetch(active.endpoint,{redirect:'manual',headers:active.endpoint===site.endpoint?site.headers||{}:{},signal:AbortSignal.timeout(25000)})
- if(!r.ok)throw Error()
- const v=parse(await r.json()).filter(row=>typeof row?.id==='string'&&/^[0-9]{1,9}$/.test(row.id)&&typeof row.n==='string'&&Number.isFinite(row.x)&&Math.abs(row.x)<=180&&Number.isFinite(row.y)&&Math.abs(row.y)<=90)
- if(!v.length)throw Error()
- if(started>=(feeds.get(active.endpoint)?.started||0))feeds.set(active.endpoint,{v,at:Date.now(),started})
- }
- const {at,v}=feeds.get(active.endpoint)
- return Response.json({at,v,provider:active.name},{headers:{'Cache-Control':'no-store'}})
- }catch(error){console.warn('AIS request failed',error.name,error.message);return Response.json({error:'AIS feed unavailable'},{status:502})}
+ let active=row?JSON.parse(row.config):site
+ if(!active.mapping&&active.endpoint===site.endpoint&&site.mapping)active=site
+ const result=await snapshot(active,env)
+ return Response.json(result,{headers:{'Cache-Control':'no-store'}})
+ }catch{return Response.json({error:'AIS feed unavailable'},{status:502})}
 }}

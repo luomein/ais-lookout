@@ -398,6 +398,13 @@ function scanAlarm(){
  if(alarm.on&&state==='tracking'&&own&&alarmFix){
   for(const v of fleet){
    if(v.id===cfg.id||Object.hasOwn(muted(),v.id))continue
+   if(!demo()&&cfg.provider){
+    const fresh=ship=>{
+     const age=Date.now()-Date.parse(String(ship.time).replaceAll('/','-').replace(' ','T')+'+08:00')
+     return age>=-60000&&age<=Math.max(600000,cfg.period*1000+60000)
+    }
+    if(!fresh(v)||cfg.mode==='ais'&&!fresh(own))continue
+   }
    const d=pos(v,own)[2]
    if(d<=alarm.radius)contacts.push({v,d})
   }
@@ -604,11 +611,13 @@ function render(){
  <div id=demoOptions><p>Sample vessels move at 3× speed. No live AIS requests are needed.</p>
  <label>Own MMSI <input style="width:160px" id=demoMmsi inputmode=numeric pattern="[0-9]{9}" maxlength=9 required value="${esc(cfg.demoId||(demo()?cfg.id:'416001234'))}"></label></div>
  <div id=repoOptions>
- <label id=repoHistoryLabel hidden>History <select id=repoHistory style="min-width:0;max-width:100%" onchange="if(this.value)document.getElementById('repoUrl').value=this.value"></select></label>
+ <label id=repoHistoryLabel hidden>History <select id=repoHistory style="min-width:0;max-width:100%" onchange="if(this.value){document.getElementById('repoUrl').value=this.value;clearPreview()}"></select></label>
  <label style="display:block">Git URL
- <input id=repoUrl oninput="document.getElementById('repoHistory').value=this.value.trim()" type=url required style="width:100%;margin-top:8px" autocomplete=off autocapitalize=none spellcheck=false></label>
+ <input id=repoUrl oninput="document.getElementById('repoHistory').value=this.value.trim();clearPreview()" type=url required style="width:100%;margin-top:8px" autocomplete=off autocapitalize=none spellcheck=false></label>
  <p class=small style="overflow-wrap:anywhere">Example · https://github.com/luomein/ais-lookout.git</p>
- <p class=small id=repoInfo>Feed configured in site.json</p>
+ <p class=small id=repoInfo>Choose a repository to read its site.json settings.</p>
+ <button type=button id=previewFeed onclick="connectSource(true)">Preview feed</button>
+ <p class=small>Preview loads vessel reports without saving. Saving changes the provider for all devices using this database.</p>
  <label>Center on <select id=positionSource onchange="settings()"><option value=gps>Device GPS</option><option value=ais>Vessel MMSI</option></select></label>
  <div id=gpsIdentity><label>My vessel’s MMSI (optional) <input id=gpsMmsi style="width:160px" inputmode=numeric pattern="[0-9]{9}" maxlength=9 placeholder="9 digits" value="${esc(cfg.gpsMmsi||'')}"></label>
  <p>Use your own transponder’s MMSI to hide its AIS report from Live, recording and proximity alarms. Device GPS remains your position. Leave blank to show all targets.</p>
@@ -624,7 +633,7 @@ function render(){
  <label>Request AIS every <input id=configInterval style="width:96px" type=number min=30 max=3600 required value="${cfg.period}"> seconds</label>
  <p>30–3600 seconds · Default 60 seconds</p>
  <button class=primary>Save interval</button> <output id=intervalSaved></output></form><div class=line><p>Individual reports may be delayed. Start saves your position and eligible pinned vessels to the private database. Keep this page open to record. Stop ends the session. For observation only, not for navigation.</p></div></details></section>`
- resetPicker();settingSummaries();loadUsage();showMuted();$('#source').value=demo()?'demo':'repo';$('#positionSource').value=cfg.mode==='ais'?'ais':'gps';settings();return}
+ approvedSource=null;reports=[];resetPicker();settingSummaries();loadUsage();showMuted();$('#source').value=demo()?'demo':'repo';$('#positionSource').value=cfg.mode==='ais'?'ais':'gps';settings();return}
  if(tab==='Vessels'&&!replay){main.innerHTML=`<section class="pad form"><div class="row between"><h2>Vessels</h2><button class=plain onclick="go('Vessels')">Refresh</button></div>
  <p>Choose a session to replay all recorded vessels. Times are shown in Taiwan time.</p>
  <div class="row sessionBar"><select aria-label="Session" id=sessions onchange="selectSession()"><option value="">Current session</option></select><button class=primary onclick="openSession($('#sessions').value)">Go</button><button id=rename disabled onclick="editName()">Rename</button><button disabled id=archiveBtn onclick="confirmDelete(true)">Archive</button><button disabled id=deleteBtn onclick="confirmDelete()">Delete</button></div>
@@ -634,7 +643,7 @@ function render(){
  <p role=alert id=deleteError></p><div class="row between"><button id=cancelDelete autofocus onclick="$('#deleteDialog').close()">Cancel</button><button id=deleteConfirm onclick="deleteSession()">Delete session</button></div></dialog>
  <form id=renameForm hidden onsubmit="renameSession(event)"><div class="row wrap line"><input class=grow id=sessionName aria-label="Session name" maxlength=80 required placeholder="Session name"><button class=primary id=saveName>Save</button><button type=button onclick="$('#renameForm').hidden=true">Cancel</button></div></form>
  <p class=small role=status id=archiveInfo></p><p id=pinStatus></p><div id=rows></div></section>`;loadSummaries();loadHistory();rows();sessions();return}
- main.innerHTML=`${cfg.mode==='gps'&&!replay?'<div class="row between wrap" style="margin-bottom:12px"><b class=small id=gpsStatus></b><button hidden id=retryGPS onclick="retryGPS?.()">Retry location</button></div>':''}<section id=ownLine aria-label="My vessel" tabindex=0></section><div class=layout><section>${replay?'<div class="base small" style="overflow-wrap:anywhere">'+esc(replay.title)+'</div>':''}<div class=scope><canvas aria-label="North-up vessel plot"></canvas><div class="row between overlay"><div><b id=status></b><div class=small id=count></div></div>${replay?'':'<div class=row id=liveControls role=group aria-label="Tracking controls"></div>'}<div class="row step"><button aria-label="Reduce range" onclick="range(plotRange()-5)">−</button><input aria-label="Range in nautical miles" type=number min=1 max="${replay?20000:200}" onchange="range(+this.value)" value="${plotRange()}"><small>nm</small><button aria-label="Increase range" onclick="range(plotRange()+5)">+</button></div></div><div class=orientation role=group aria-label="Plot orientation"><span id=basis></span><button id=north onclick="orient(false)">North Up</button><button id=bow onclick="orient(true)">Head Up</button></div><div id=speedKey aria-label="Speed over ground brightness scale"></div><div hidden id=tip></div></div><div id=message></div>${replay?'<div class="row base" id=controls></div>':''}${replay?'':'<div id=pinStatus class=small></div><div id=saved class=small></div>'}${demo()||replay?'':`<div id=aisbar><b id=remaining></b><label>Request every <input aria-label="AIS interval in seconds" type=number min=30 max=3600 value="${cfg.period}" onchange="period(this)"> s</label></div>`}</section><aside><section><div class="row between"><h3 id=targetTitle></h3><button class=plain onclick="go('Vessels')"><em>Vessels →</em></button></div><small id=targetOrder>Nearest first</small><div id=nearby></div></section></aside></div><footer><span>${demo()?'Simulated positions · 3× speed':'AIS · Reports may be delayed'} · Not for navigation · <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/" target="_blank" rel="noopener">Natural Earth</a></span></footer>`
+ main.innerHTML=`${cfg.mode==='gps'&&!replay?'<div class="row between wrap" style="margin-bottom:12px"><b class=small id=gpsStatus></b><button hidden id=retryGPS onclick="retryGPS?.()">Retry location</button></div>':''}<section id=ownLine aria-label="My vessel" tabindex=0></section><div class=layout><section>${replay?'<div class="base small" style="overflow-wrap:anywhere">'+esc(replay.title)+'</div>':''}<div class=scope><canvas aria-label="North-up vessel plot"></canvas><div class="row between overlay"><div><b id=status></b><div class=small id=count></div></div>${replay?'':'<div class=row id=liveControls role=group aria-label="Tracking controls"></div>'}<div class="row step"><button aria-label="Reduce range" onclick="range(plotRange()-5)">−</button><input aria-label="Range in nautical miles" type=number min=1 max="${replay?20000:200}" onchange="range(+this.value)" value="${plotRange()}"><small>nm</small><button aria-label="Increase range" onclick="range(plotRange()+5)">+</button></div></div><div class=orientation role=group aria-label="Plot orientation"><span id=basis></span><button id=north onclick="orient(false)">North Up</button><button id=bow onclick="orient(true)">Head Up</button></div><div id=speedKey aria-label="Speed over ground brightness scale"></div><div hidden id=tip></div></div><div id=message></div>${replay?'<div class="row base" id=controls></div>':''}${replay?'':'<div id=pinStatus class=small></div><div id=saved class=small></div>'}${demo()||replay?'':`<div id=aisbar><b id=remaining></b><label>Request every <input aria-label="AIS interval in seconds" type=number min=30 max=3600 value="${cfg.period}" onchange="period(this)"> s</label></div>`}</section><aside><section><div class="row between"><h3 id=targetTitle></h3><button class=plain onclick="go('Vessels')"><em>Vessels →</em></button></div><small id=targetOrder>Nearest first</small><div id=nearby></div></section></aside></div><footer><span>${demo()?'Simulated positions · 3× speed':esc(cfg.provider||'AIS')+' · Reports may be delayed'} · Not for navigation · <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/" target="_blank" rel="noopener">Natural Earth</a></span></footer>`
  if(replay)$('#controls').innerHTML=`<button id=toggle onclick="replay.run=!replay.run;refresh()">Pause</button><input class=grow type=range min=0 max=${replay.data.length-1} value=0 oninput="replay.i=+this.value;refresh()"><button onclick="go('Vessels')">Exit</button>`
  else $('#liveControls').innerHTML=['Start','Pause','Stop'].map(k=>{
   const label=k==='Start'&&state==='paused'?'Resume':k
@@ -728,7 +737,7 @@ function matchesForQuery(){
  const found=reports.filter(v=>(!type||type===vesselType(v.type))&&(v.id.includes(q)||v.n.toLowerCase().includes(q)))
  if(fast)found.sort((a,b)=>(validSpeed(b)?b.s:-1)-(validSpeed(a)?a.s:-1))
  $('#resultInfo').textContent=found.length?found.length+' matches'+(found.length>100?' · First 100 shown':'')+' · Select to fill MMSI':'No matching reports'
- $('#matches').innerHTML=found.slice(0,100).map(v=>`<button type=button onclick="$('#mmsi').value='${v.id}';$('#query').value='${v.id}';matchesForQuery()"><span>${esc(v.n)} · ${v.id}<br><strong>${speed(v)} kn</strong> · ${vesselType(v.type)}</span><small>${esc(v.time)} TW</small></button>`).join('')
+ $('#matches').innerHTML=found.slice(0,100).map(v=>`<button type=button onclick="$('#mmsi').value='${v.id}';$('#query').value='${v.id}';matchesForQuery()"><span>${esc(v.n)} · ${v.id}<br><strong>${speed(v)} kn</strong> · ${vesselType(v.type)}</span><small>${v.time?esc(v.time)+' TW':'Time unavailable'}</small></button>`).join('')
 }
 async function lookup(){
  const info=$('#resultInfo')
@@ -738,9 +747,7 @@ async function lookup(){
  if(!r.ok)throw Error()
  const {v}=await r.json()
  if(!info.isConnected)return
- reports=v.filter(x=>/^\d{9}$/.test(x.id)&&x.time).sort((a,b)=>b.time.localeCompare(a.time))
- $('#typeFilter').innerHTML='<option value="">All vessel types</option>'+[...new Set(reports.map(v=>vesselType(v.type)))].sort().map(type=>`<option>${type}</option>`).join('')
- matchesForQuery()
+ populateReports(v)
  }catch{info.textContent='AIS lookup unavailable. You can still enter an MMSI.'}
 }
 let draftPoint,viewport
@@ -792,13 +799,66 @@ function liveCenter(){
  if(cfg.mode!=='gps'||own||!cfg.fallback)return own
  return {...cfg.fallback,manual:true,n:'Fallback position'}
 }
+let approvedSource
+function clearPreview(){
+ approvedSource=null
+ reports=[]
+ $('#matches').innerHTML=''
+ $('#resultInfo').textContent='Preview the feed to search vessels.'
+ $('#repoInfo').textContent='Read provider settings from site.json.'
+}
+function describeSource(data){
+ return [...new Set([data.name,data.host,data.parser,data.attribution,data.license].filter(Boolean))].join(' · ')
+}
+async function sourceAction(action,url,approved){
+ const response=await fetch('/source-info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,action,approved})})
+ const data=await response.json()
+ if(!response.ok)throw Error(data.error||'Source request failed.')
+ return data
+}
+async function connectSource(preview){
+ const input=$('#repoUrl'),button=$('#saveSourceButton'),message=$('#simSaved'),info=$('#repoInfo')
+ const url=input.value.trim(),previewButton=$('#previewFeed')
+ if(!url){input.reportValidity();return}
+ if(button.disabled||input.disabled)return
+ button.disabled=previewButton.disabled=input.disabled=$('#repoHistory').disabled=true
+ message.textContent=''
+ info.textContent='Checking repository…'
+ try{
+  if(preview||approvedSource?.url!==url){
+   approvedSource=null
+   const config=await sourceAction('inspect',url)
+   if(!input.isConnected)return
+   info.textContent=describeSource(config)
+   if(!confirm('I have permission to access and record data from this provider.\n\n'+config.endpoint+'\n\n'+config.attribution+' · '+config.license))return
+   approvedSource={url,config}
+  }
+  info.textContent='Checking AIS reports…'
+  const data=await sourceAction(preview?'preview':'save',url,approvedSource.config)
+  if(!input.isConnected)return
+  if(preview){
+   info.textContent=describeSource(approvedSource.config)+' · '+data.v.length+' reports'
+   populateReports(data.v)
+  }else{
+   approvedSource=null
+   showRepositories(input,data)
+   return data
+  }
+ }catch(error){approvedSource=null;info.textContent=error.message;message.textContent=error.message}
+ finally{button.disabled=previewButton.disabled=input.disabled=false;if(input.isConnected)$('#repoHistory').disabled=false}
+}
+function populateReports(v){
+ reports=v.filter(x=>/^\d{9}$/.test(x.id)).sort((a,b)=>(b.time||'').localeCompare(a.time||''))
+ $('#typeFilter').innerHTML='<option value="">All vessel types</option>'+[...new Set(reports.map(v=>vesselType(v.type)))].sort().map(type=>`<option>${type}</option>`).join('')
+ matchesForQuery()
+}
 function showRepositories(input,data){
  const history=$('#repoHistory')
  history.innerHTML='<option value="">Choose a saved URL</option>'+data.urls.map(url=>'<option>'+esc(url)+'</option>').join('')
  history.parentElement.hidden=!data.urls.length
  input.value=data.urls[0]||''
  history.value=input.value
- $('#repoInfo').textContent=data.name+' · '+data.host+' · site.json → '+data.parser
+ $('#repoInfo').textContent=describeSource(data)
 }
 async function loadRepositories(input){
  input.disabled=true
@@ -819,19 +879,14 @@ async function saveSource(e){
  const gps=$('#positionSource').value==='gps'
  const id=$(gps?'#gpsMmsi':'#mmsi').value.trim()
  if((!gps||id)&&(!/^[0-9]{9}$/.test(id)||id==='000000000'))return alert('Enter a nonzero nine-digit MMSI.')
- button.disabled=true
- message.textContent='Checking repository…'
- const url=input.value.trim()
- try{
-  const response=await fetch('/source-info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})
-  const data=await response.json()
-  if(!response.ok){message.textContent=data.error;return}
-  if(!input.isConnected)return
-  showRepositories(input,data)
-  applySettings(e)
-  if(!gps)lookup()
- }catch{message.textContent='Could not save data source. Please retry.'}
- finally{button.disabled=false}
+ if(state==='tracking'||state==='paused')return alert('Stop the current session before changing providers.')
+ const data=await connectSource(false)
+ if(!data)return
+ cfg.provider=describeSource(data)
+ save()
+ if(!demo()){halt();state='ready';init()}
+ applySettings(e)
+ if(!gps)lookup()
 }
 function settings(){
  const input=$('#repoUrl')
@@ -848,9 +903,7 @@ function settings(){
  $('#gpsIdentity').hidden=$('#gpsMmsi').disabled=!gps
  $('#options').hidden=$('#lookup').hidden=$('#mmsi').disabled=demoMode||gps
  $('#simSaved').textContent=''
- if(!demoMode){
-  if(!gps)lookup()
- }
+ if(!demoMode&&!gps&&!reports.length)$('#resultInfo').textContent='Preview the feed to search vessels.'
 }
 function applySettings(e){
  e.preventDefault()
@@ -1102,7 +1155,7 @@ function refresh(){
  $('#count').textContent=nearby.length+' in range'
  const summary=$('#ownLine')
  summary.innerHTML=o?.manual?`<b style="color:#ffbe65">Fallback position</b><span>${o.y.toFixed(5)}° N · ${o.x.toFixed(5)}° E</span>`:replay?.center?`<b>Track overview</b><span>North Up · Distances from plot center</span><button class=plain onclick="range(fitTracks(replay.data).range)">Fit tracks</button>`:
- `<b>${icon('arrow',true)} ${esc(o?.n||'My vessel')}</b><span>${plotId()==='GPS'?'Device GPS':'MMSI '+plotId()}</span><span>SOG <strong>${speed(o)} kn</strong></span><span>COG <strong>${course(o)}</strong></span><span>${o?Math.abs(o.y).toFixed(4)+'° '+(o.y<0?'S':'N')+'  '+Math.abs(o.x).toFixed(4)+'° '+(o.x<0?'W':'E'):'Awaiting position'}</span>${o?.time?'<span class=stamp>MPB · '+esc(o.time)+' TW · '+reportAge(o,f?.t)+'</span>':''}`
+ `<b>${icon('arrow',true)} ${esc(o?.n||'My vessel')}</b><span>${plotId()==='GPS'?'Device GPS':'MMSI '+plotId()}</span><span>SOG <strong>${speed(o)} kn</strong></span><span>COG <strong>${course(o)}</strong></span><span>${o?Math.abs(o.y).toFixed(4)+'° '+(o.y<0?'S':'N')+'  '+Math.abs(o.x).toFixed(4)+'° '+(o.x<0?'W':'E'):'Awaiting position'}</span>${o?.time?'<span class=stamp>AIS · '+esc(o.time)+' TW · '+reportAge(o,f?.t)+'</span>':''}`
  const list=$('#nearby'),stamp=f||demo()?0:aisUpdated
  const scroll=stamp&&stamp!==list.snapshotTime?0:list.scrollTop
  list.snapshotTime=stamp

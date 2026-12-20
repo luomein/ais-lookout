@@ -1,4 +1,4 @@
-# Configuring an iOS AIS provider
+# Configuring an AIS provider for web and iOS
 
 Put a UTF-8 site.json (up to 32 KiB) at the root of a public GitHub repository on its default branch. Use a provider whose terms permit access, polling and recording. Never put secrets in a public configuration. The GitHub URL can end in .git.
 
@@ -37,4 +37,4 @@ Use an empty string for rows when the response itself is an array. Field paths a
 
 Use iso with an explicit time zone, unix for epoch seconds, milliseconds for epoch milliseconds, or local for YYYY/MM/DD HH:mm:ss with an offset such as "+08:00" alongside timeFormat. Reports without a verified timestamp cannot trigger proximity alerts. The display uses Taiwan time. The bundled coastline covers the Taiwan region. Pins and recorded sessions are shared by MMSI across live providers. Demo records remain separate.
 
-The iOS app interprets mapping (or an object in parser) as data only. It never loads scripts. A string parser filename in this repository is for the separately deployed website, which uses a trusted parser and approved endpoints configured at build time.
+Lookout interprets mapping (or an object in parser) as data only. It never loads scripts. The website also supports a legacy bundled parser for approved endpoints. Web requests go through the server. The latest saved provider is shared across devices using that website database.

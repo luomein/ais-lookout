@@ -122,15 +122,36 @@ console.log('confirmed session deletion passed')
 const sourceURL='https://localhost/source-info'
 const oldFetch=globalThis.fetch
 try{
- globalThis.fetch=async url=>{
-  assert.match(url,/^https:\/\/raw\.githubusercontent\.com\/luomein\/(ais-lookout|other)\/HEAD\/site\.json$/)
-  return Response.json({name:'Test',parser:'parsers/mpb.mjs',endpoint:'https://mpbais.motcmpb.gov.tw/aismpb/tools/geojsonais.ashx'})
- }
  const first='https://github.com/luomein/ais-lookout.git',second='https://github.com/luomein/other.git'
- for(const url of [first,second,first.slice(0,-4)])assert.equal((await request(sourceURL,{url})).status,200)
+ const original=JSON.parse((await import('node:fs')).readFileSync('site.json'))
+ const other={name:'Harbor',endpoint:'https://fixture.example/boats',parser:{version:1,rows:'ships',timeFormat:'unix',speedUnit:'km/h',fields:{id:'number',x:'position.0',y:'position.1',s:'speed',time:'at'}}}
+ let changed,requests=0
+ globalThis.fetch=async url=>{
+  if(url.startsWith('https://raw.githubusercontent.com/'))return Response.json(changed|| (url.includes('/other/')?other:original))
+  requests++
+  if(url===original.endpoint)return Response.json({features:[{geometry:{coordinates:[120,22]},properties:{MMSI:416001234,Record_Time:'2026/12/20 12:30:00'}}]})
+  assert.equal(url,other.endpoint)
+  return Response.json({ships:[{number:'211123456',position:[-122,37],speed:18.52,at:1700000000}]})
+ }
+ async function inspect(url){return (await request(sourceURL,{url,action:'inspect'})).json()}
+ const approved=await inspect(second)
+ assert.equal(requests,0)
+ assert.equal((await request(sourceURL,{url:second,action:'save'})).status,409)
+ const sample=await (await request(sourceURL,{url:second,action:'preview',approved})).json()
+ assert.equal(sample.v[0].x,-122)
+ assert.equal(sample.v[0].s.toFixed(1),'10.0')
+ assert.deepEqual((await (await request(sourceURL)).json()).urls,[])
+ changed={...other,endpoint:'https://changed.example/feed'}
+ assert.equal((await request(sourceURL,{url:second,action:'save',approved})).status,409)
+ changed=null
+ for(const url of [first,second,first.slice(0,-4)]){
+  assert.equal((await request(sourceURL,{url,action:'save',approved:await inspect(url)})).status,200)
+  const feed=await (await request('https://localhost/ais')).json()
+  assert.equal(feed.v[0].id,url===second?'211123456':'416001234')
+ }
  assert.equal((await request(sourceURL,{url:'https://secret@github.com/user/repo'})).status,400)
- globalThis.fetch=async()=>Response.json({parser:'unknown'})
- assert.equal((await request(sourceURL,{url:second})).status,422)
+ for(changed of [{parser:'unknown'},{...other,endpoint:'https://127.0.0.1/'},{...other,endpoint:'http://example.org'}])
+  assert.equal((await request(sourceURL,{url:second,action:'inspect'})).status,422)
  assert.deepEqual((await (await request(sourceURL)).json()).urls,[first,second])
- console.log('Repository history passed')
+ console.log('Provider approval, preview, mapping, live switching and repository history passed')
 }finally{globalThis.fetch=oldFetch}
