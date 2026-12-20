@@ -43,7 +43,7 @@ async function archiveSession(db,source,session,frames,name,reply,days=0){
  ])
  return insert.meta.changes===1?reply({archived:frames}):reply({error:'Session changed'},409)
 }
-let cache,at=0
+let cache,at=0,requestedAt=0
 async function tracks(req,db){
  const url=new URL(req.url),q=url.searchParams
  const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}})
@@ -175,12 +175,13 @@ export default {async fetch(req,env){
  if(new URL(req.url).pathname==='/source-info')return Response.json({name:site.name,parser:site.parser,host:new URL(site.endpoint).hostname})
  if(new URL(req.url).pathname!='/ais')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8'}})
  try{
- if(!cache||Date.now()-at>30000){
+ const started=Date.now()
+ if(!cache||started-requestedAt>=30000){
  const r=await fetch(site.endpoint,{headers:site.headers||{},signal:AbortSignal.timeout(25000)})
  if(!r.ok)throw Error()
  const v=parse(await r.json()).filter(row=>typeof row?.id==='string'&&/^[0-9]{1,9}$/.test(row.id)&&typeof row.n==='string'&&Number.isFinite(row.x)&&Math.abs(row.x)<=180&&Number.isFinite(row.y)&&Math.abs(row.y)<=90)
  if(!v.length)throw Error()
- cache=v;at=Date.now()
+ if(started>=requestedAt){cache=v;at=Date.now();requestedAt=started}
  }
  return Response.json({at,v:cache,provider:site.name},{headers:{'Cache-Control':'no-store'}})
  }catch{return Response.json({error:'AIS feed unavailable'},{status:502})}

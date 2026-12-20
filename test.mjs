@@ -54,11 +54,22 @@ go('Live');assert.equal(cfg.period,60)
 let now=100000,tick,calls=0
 Date.now=()=>now
 globalThis.setInterval=fn=>{tick=fn;return 1}
-globalThis.fetch=async url=>{if(url.startsWith('/tracks'))return {ok:true,json:async()=>({saved:true})};calls++;return {ok:true,json:async()=>({at:now,v:[own]})}}
+const baseShip={...own,id:cfg.id,x:120,y:22}
+const vessel=(id,y)=>({...baseShip,id,n:id,y})
+const traffic=[[baseShip,vessel('111111111',22.01),vessel('222222222',22.02),vessel('333333333',22.03)],
+ [baseShip,vessel('111111111',22.03),vessel('222222222',22.01),vessel('444444444',22.02)]]
+globalThis.fetch=async url=>{if(url.startsWith('/tracks'))return {ok:true,json:async()=>({saved:true})};calls++;return {ok:true,json:async()=>({at:now,v:traffic[(calls-1)%2]})}}
 cfg.mode='ais';control('Start');await Promise.resolve();await Promise.resolve()
 assert.equal(calls,1);assert.equal($('#remaining').textContent,'Next AIS in 60 s')
+const targetNames=()=>[...$('#nearby').innerHTML.matchAll(/<b>([0-9]+)<[/]b>/g)].map(m=>m[1])
+assert.deepEqual(targetNames(),['111111111','222222222','333333333'])
+const firstStamp=$('#targetOrder').textContent
+$('#nearby').scrollTop=120;refresh();assert.equal($('#nearby').scrollTop,120)
 now+=59000;tick();assert.equal(calls,1)
 now+=1000;tick();assert.equal(calls,2);await Promise.resolve();await Promise.resolve()
+assert.deepEqual(targetNames(),['222222222','444444444','111111111'])
+assert.equal($('#nearby').scrollTop,0)
+assert.notEqual($('#targetOrder').textContent,firstStamp)
 period({value:45});now+=45000;tick();assert.equal(calls,3)
 control('Pause');assert.equal($('#remaining').textContent,'AIS · paused')
 const liveRange=cfg.range

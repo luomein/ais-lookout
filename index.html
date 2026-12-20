@@ -439,7 +439,7 @@ function record(all,t){
  storeFrame(vs,t);frames.push({t,vs});if(frames.length>720)frames.shift()
 }
 cfg.period??=60
-let due=0,requesting=false
+let due=0,requesting=false,aisUpdated=0
 function countdown(){
  const label=$('#remaining')
  if(label)label.textContent=state!=='tracking'?'AIS · '+state:requesting?'Requesting AIS…':'Next AIS in '+Math.max(0,Math.ceil((due-Date.now())/1000))+' s'
@@ -530,6 +530,7 @@ function control(k,redraw=true){
  if(k==='Start'&&(state!=='paused'||!recording))recording={id:crypto.randomUUID(),source:scope(),ownId:cfg.id,seq:0,saved:0,pending:0,failed:0}
  halt();state=k==='Start'?'tracking':k==='Pause'?'paused':'stopped'
  notice='';if(state==='tracking'){
+ aisUpdated=0
  let e=epoch
  if(demo()){let tick=()=>{record(simulate(++step),Date.now());refresh()};timer=setInterval(tick,2000);tick()}
  else{
@@ -546,7 +547,23 @@ function control(k,redraw=true){
   own=null;fleet=[]
   beginGPS(e,fix=>{gps=fix;commit()})
  }
- async function poll(){if(busy)return;busy=true;requesting=true;due=Date.now()+cfg.period*1000;countdown();try{let r=await fetch('/ais');if(!r.ok)throw Error();let j=await r.json();latest=j.v;last=j.at;err=''}catch{latest=[];err='AIS feed unavailable. Will retry on the next request.'}busy=false;if(e!==epoch)return;requesting=false;countdown();commit()}
+ async function poll(){
+  if(busy||e!==epoch)return
+  busy=true;requesting=true;due=Date.now()+cfg.period*1000;countdown()
+  try{
+   const response=await fetch('/ais',{cache:'no-store'})
+   if(!response.ok)throw Error()
+   const snapshot=await response.json()
+   if(e!==epoch)return
+   if(!Array.isArray(snapshot.v)||!Number.isFinite(snapshot.at))throw Error()
+   latest=snapshot.v;last=snapshot.at;err=''
+  }catch{
+   if(e!==epoch)return
+   latest=[];last=0;err='AIS feed unavailable. Will retry on the next request.'
+  }
+  busy=false;requesting=false;aisUpdated=last
+  countdown();commit()
+ }
  timer=setInterval(()=>{checkGPS?.();if(Date.now()>=due)poll();else countdown()},1000);poll()
  }}
  if(redraw)render()
@@ -611,7 +628,7 @@ function render(){
  <p role=alert id=deleteError></p><div class="row between"><button id=cancelDelete autofocus onclick="$('#deleteDialog').close()">Cancel</button><button id=deleteConfirm onclick="deleteSession()">Delete session</button></div></dialog>
  <form id=renameForm hidden onsubmit="renameSession(event)"><div class="row wrap line"><input class=grow id=sessionName aria-label="Session name" maxlength=80 required placeholder="Session name"><button class=primary id=saveName>Save</button><button type=button onclick="$('#renameForm').hidden=true">Cancel</button></div></form>
  <p class=small role=status id=archiveInfo></p><p id=pinStatus></p><div id=rows></div></section>`;loadSummaries();loadHistory();rows();sessions();return}
- main.innerHTML=`${cfg.mode==='gps'&&!replay?'<div class="row between wrap" style="margin-bottom:12px"><b class=small id=gpsStatus></b><button hidden id=retryGPS onclick="retryGPS?.()">Retry location</button></div>':''}<section id=ownLine aria-label="My vessel" tabindex=0></section><div class=layout><section>${replay?'<div class="base small" style="overflow-wrap:anywhere">'+esc(replay.title)+'</div>':''}<div class=scope><canvas aria-label="North-up vessel plot"></canvas><div class="row between overlay"><div><b id=status></b><div class=small id=count></div></div>${replay?'':'<div class=row id=liveControls role=group aria-label="Tracking controls"></div>'}<div class="row step"><button aria-label="Reduce range" onclick="range(plotRange()-5)">−</button><input aria-label="Range in nautical miles" type=number min=1 max="${replay?20000:200}" onchange="range(+this.value)" value="${plotRange()}"><small>nm</small><button aria-label="Increase range" onclick="range(plotRange()+5)">+</button></div></div><div class=orientation role=group aria-label="Plot orientation"><span id=basis></span><button id=north onclick="orient(false)">North Up</button><button id=bow onclick="orient(true)">Head Up</button></div><div id=speedKey aria-label="Speed over ground brightness scale"></div><div hidden id=tip></div></div><div id=message></div>${replay?'<div class="row base" id=controls></div>':''}${replay?'':'<div id=pinStatus class=small></div><div id=saved class=small></div>'}${demo()||replay?'':`<div id=aisbar><b id=remaining></b><label>Request every <input aria-label="AIS interval in seconds" type=number min=30 max=3600 value="${cfg.period}" onchange="period(this)"> s</label></div>`}</section><aside><section><div class="row between"><h3 id=targetTitle></h3><button class=plain onclick="go('Vessels')"><em>Vessels →</em></button></div><small>Nearest first</small><div id=nearby></div></section></aside></div><footer><span>${demo()?'Simulated positions · 3× speed':'AIS · Reports may be delayed'} · Not for navigation · <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/" target="_blank" rel="noopener">Natural Earth</a></span></footer>`
+ main.innerHTML=`${cfg.mode==='gps'&&!replay?'<div class="row between wrap" style="margin-bottom:12px"><b class=small id=gpsStatus></b><button hidden id=retryGPS onclick="retryGPS?.()">Retry location</button></div>':''}<section id=ownLine aria-label="My vessel" tabindex=0></section><div class=layout><section>${replay?'<div class="base small" style="overflow-wrap:anywhere">'+esc(replay.title)+'</div>':''}<div class=scope><canvas aria-label="North-up vessel plot"></canvas><div class="row between overlay"><div><b id=status></b><div class=small id=count></div></div>${replay?'':'<div class=row id=liveControls role=group aria-label="Tracking controls"></div>'}<div class="row step"><button aria-label="Reduce range" onclick="range(plotRange()-5)">−</button><input aria-label="Range in nautical miles" type=number min=1 max="${replay?20000:200}" onchange="range(+this.value)" value="${plotRange()}"><small>nm</small><button aria-label="Increase range" onclick="range(plotRange()+5)">+</button></div></div><div class=orientation role=group aria-label="Plot orientation"><span id=basis></span><button id=north onclick="orient(false)">North Up</button><button id=bow onclick="orient(true)">Head Up</button></div><div id=speedKey aria-label="Speed over ground brightness scale"></div><div hidden id=tip></div></div><div id=message></div>${replay?'<div class="row base" id=controls></div>':''}${replay?'':'<div id=pinStatus class=small></div><div id=saved class=small></div>'}${demo()||replay?'':`<div id=aisbar><b id=remaining></b><label>Request every <input aria-label="AIS interval in seconds" type=number min=30 max=3600 value="${cfg.period}" onchange="period(this)"> s</label></div>`}</section><aside><section><div class="row between"><h3 id=targetTitle></h3><button class=plain onclick="go('Vessels')"><em>Vessels →</em></button></div><small id=targetOrder>Nearest first</small><div id=nearby></div></section></aside></div><footer><span>${demo()?'Simulated positions · 3× speed':'AIS · Reports may be delayed'} · Not for navigation · <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/" target="_blank" rel="noopener">Natural Earth</a></span></footer>`
  if(replay)$('#controls').innerHTML=`<button id=toggle onclick="replay.run=!replay.run;refresh()">Pause</button><input class=grow type=range min=0 max=${replay.data.length-1} value=0 oninput="replay.i=+this.value;refresh()"><button onclick="go('Vessels')">Exit</button>`
  else $('#liveControls').innerHTML=['Start','Pause','Stop'].map(k=>{
   const label=k==='Start'&&state==='paused'?'Resume':k
@@ -1026,14 +1043,19 @@ function refresh(){
  drawGPS();showPinMessage();saveStatus();countdown();let f=replay?.data[replay.i],o=f?replay.center||f.vs.find(v=>v.id===replay.ownId):liveCenter(),vs=f?f.vs:fleet
  $('#tip').hidden=true;if(f){$('#toggle').textContent=replay.run?'Pause':'Play';$('#toggle').onclick=()=>{if(!replay.run&&replay.i===replay.data.length-1)replay.i=0;replay.run=!replay.run;refresh()};$('.base input').value=replay.i}
  $('#message').textContent=f?'':o?.manual?'Manual center · Waiting for GPS · Proximity alarms inactive':notice
- let visible=o?vs.filter(v=>pos(v,o)[2]<=plotRange()):[]
+ const nearby=o?vs.filter(v=>v!==o).map(v=>({v,d:pos(v,o)[2]}))
+  .filter(({d})=>d<=plotRange()).sort((a,b)=>a.d-b.d||a.v.id.localeCompare(b.v.id)):[]
+ const visible=nearby.map(({v})=>v)
+ if(o&&vs.includes(o))visible.push(o)
  $('#status').innerHTML='<span class=row style="color:'+mint+'"><i class=dot></i>'+(f?'Replay · '+clock(f.t):state[0].toUpperCase()+state.slice(1))+'</span>'
- $('#count').textContent=visible.filter(v=>v!==o).length+' in range'
+ $('#count').textContent=nearby.length+' in range'
  const summary=$('#ownLine')
  summary.innerHTML=o?.manual?`<b style="color:#ffbe65">Fallback position</b><span>${o.y.toFixed(5)}° N · ${o.x.toFixed(5)}° E</span>`:replay?.center?`<b>Track overview</b><span>North Up · Distances from plot center</span><button class=plain onclick="range(fitTracks(replay.data).range)">Fit tracks</button>`:
  `<b>${icon('arrow',true)} ${esc(o?.n||'My vessel')}</b><span>${plotId()==='GPS'?'Device GPS':'MMSI '+plotId()}</span><span>SOG <strong>${speed(o)} kn</strong></span><span>COG <strong>${course(o)}</strong></span><span>${o?Math.abs(o.y).toFixed(4)+'° '+(o.y<0?'S':'N')+'  '+Math.abs(o.x).toFixed(4)+'° '+(o.x<0?'W':'E'):'Awaiting position'}</span>${o?.time?'<span class=stamp>MPB · '+esc(o.time)+' TW · '+reportAge(o,f?.t)+'</span>':''}`
- const nearby=visible.filter(v=>v!==o).map(v=>({v,d:pos(v,o)[2]})).sort((a,b)=>a.d-b.d||a.v.id.localeCompare(b.v.id))
- const list=$('#nearby'),scroll=list.scrollTop
+ const list=$('#nearby'),stamp=f||demo()?0:aisUpdated
+ const scroll=stamp&&stamp!==list.snapshotTime?0:list.scrollTop
+ list.snapshotTime=stamp
+ $('#targetOrder').textContent='Nearest first'+(stamp?' · Updated '+new Date(stamp).toLocaleTimeString('en-GB',{timeZone:'Asia/Taipei'})+' TW':'')
  $('#targetTitle').textContent=(f?'Replay targets':'AIS Target List')+' · '+nearby.length
  list.innerHTML=nearby.map(({v,d})=>{
   const pinned=Object.hasOwn(pins,v.id),action=pinned?'Unpin':'Pin'
