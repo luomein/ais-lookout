@@ -185,10 +185,10 @@ async function sourceInfo(req,db){
    const path=(match[1]+'/'+match[2]).toLowerCase()
    let config
    try{
-    const result=await fetch('https://raw.githubusercontent.com/'+path+'/HEAD/site.json',{redirect:'error',signal:AbortSignal.timeout(10000)})
-    if(!result.ok)throw Error()
+    const result=await fetch('https://raw.githubusercontent.com/'+path+'/HEAD/site.json',{redirect:'manual',signal:AbortSignal.timeout(10000)})
+    if(!result.ok)return reply({error:'GitHub returned HTTP '+result.status+' for site.json. Check that the repository is public and the file is on its default branch.'},422)
     config=await result.json()
-   }catch{return reply({error:'Cannot read site.json from the public repository’s default branch.'},422)}
+   }catch(error){console.warn('GitHub source request failed',error.name,error.message);return reply({error:'Cannot read site.json from the public repository’s default branch.'},422)}
    if(!config||!compatible(config))return reply({error:'This repository needs a parser or endpoint that this deployment has not enabled.'},422)
    const {endpoint,parser}=config
    const name=typeof config.name==='string'?config.name.slice(0,100):path
@@ -210,7 +210,7 @@ export default {async fetch(req,env){
  const started=Date.now()
  const cache=feeds.get(active.endpoint)
  if(!cache||started-cache.started>=30000){
- const r=await fetch(active.endpoint,{redirect:"error",headers:active.endpoint===site.endpoint?site.headers||{}:{},signal:AbortSignal.timeout(25000)})
+ const r=await fetch(active.endpoint,{redirect:'manual',headers:active.endpoint===site.endpoint?site.headers||{}:{},signal:AbortSignal.timeout(25000)})
  if(!r.ok)throw Error()
  const v=parse(await r.json()).filter(row=>typeof row?.id==='string'&&/^[0-9]{1,9}$/.test(row.id)&&typeof row.n==='string'&&Number.isFinite(row.x)&&Math.abs(row.x)<=180&&Number.isFinite(row.y)&&Math.abs(row.y)<=90)
  if(!v.length)throw Error()
@@ -218,5 +218,5 @@ export default {async fetch(req,env){
  }
  const {at,v}=feeds.get(active.endpoint)
  return Response.json({at,v,provider:active.name},{headers:{'Cache-Control':'no-store'}})
- }catch{return Response.json({error:'AIS feed unavailable'},{status:502})}
+ }catch(error){console.warn('AIS request failed',error.name,error.message);return Response.json({error:'AIS feed unavailable'},{status:502})}
 }}
