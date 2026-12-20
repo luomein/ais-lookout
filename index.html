@@ -605,8 +605,8 @@ function render(){
  <div id=repoOptions>
  <label hidden>History <select id=repoHistory style="min-width:0;max-width:100%" onchange="if(this.value)document.getElementById('repoUrl').value=this.value"></select></label>
  <label style="display:block">Git URL
- <input id=repoUrl type=url required style="width:100%;margin-top:8px" autocomplete=off autocapitalize=none spellcheck=false value="https://github.com/luomein/ais-lookout.git"></label>
- <p class=small style="overflow-wrap:anywhere">Example · https://github.com/luomein/ais-lookout.git<br>Save to use this public GitHub repository across devices.</p>
+ <input id=repoUrl type=url required style="width:100%;margin-top:8px" autocomplete=off autocapitalize=none spellcheck=false></label>
+ <p class=small style="overflow-wrap:anywhere">Example · https://github.com/luomein/ais-lookout.git</p>
  <p class=small id=repoInfo>Feed configured in site.json</p>
  <label>Center on <select id=positionSource onchange="settings()"><option value=gps>Device GPS</option><option value=ais>Vessel MMSI</option></select></label>
  <div id=gpsIdentity><label>My vessel’s MMSI (optional) <input id=gpsMmsi style="width:160px" inputmode=numeric pattern="[0-9]{9}" maxlength=9 placeholder="9 digits" value="${esc(cfg.gpsMmsi||'')}"></label>
@@ -795,7 +795,7 @@ function showRepositories(input,data){
  const history=$('#repoHistory')
  history.innerHTML='<option value="">Choose a saved URL</option>'+data.urls.map(url=>'<option>'+esc(url)+'</option>').join('')
  history.parentElement.hidden=!data.urls.length
- input.value=data.urls[0]||input.defaultValue
+ input.value=data.urls[0]||''
  $('#repoInfo').textContent=data.name+' · '+data.host+' · site.json → '+data.parser
 }
 async function loadRepositories(input){
