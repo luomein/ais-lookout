@@ -617,7 +617,7 @@ function render(){
  <div class="row between wrap" style="margin:10px 0"><output id=picked></output><div class=row><button type=button id=zoomOut aria-label="Zoom out" onclick="zoomPicker(viewport.z/2)">−</button><button type=button id=zoomIn aria-label="Zoom in" onclick="zoomPicker(viewport.z*2)">+</button><button type=button id=clearPoint onclick="draftPoint=null;zoomPicker(1);$('#simSaved').textContent='Save settings to clear the fallback.'">Clear</button></div></div>
  <small>North Up · Natural Earth</small></div></div>
  <div id=options><p>Choose a vessel from the configured feed to follow its reported position.</p><label>Own MMSI <input style="width:160px" id=mmsi inputmode=numeric pattern="[0-9]{9}" required maxlength=9 value="${esc(cfg.mode==='ais'?cfg.id:cfg.feedId||'')}"></label><div id=lookup><input type=search id=query aria-label="Find AIS vessel" placeholder="Search by vessel name or MMSI" oninput="matchesForQuery()"><div class="row wrap alarmFields"><label>Sort <select id=sortBy onchange="matchesForQuery()"><option value=time>Most recent</option><option value=speed>Fastest first</option></select></label><label>船舶種類 <select id=typeFilter onchange="matchesForQuery()"><option value="">All vessel types</option></select></label></div><p id=resultInfo role=status></p><div id=matches></div></div></div><p class=small>Device GPS and Vessel MMSI share pinned vessels. Demo traffic uses separate pins and recordings.</p></div>
- <button id=saveSource class=primary>Save data source</button> <output id=simSaved></output></form></details>
+ <button id=saveSourceButton class=primary>Save data source</button> <output id=simSaved></output></form></details>
  <details class=configGroup><summary><span>AIS refresh interval</span><span class=settingValue id=intervalBrief></span></summary>
  <form onsubmit="event.preventDefault();period($('#configInterval'));settingSummaries();$('#intervalSaved').textContent='Interval saved'">
  <label>Request AIS every <input id=configInterval style="width:96px" type=number min=30 max=3600 required value="${cfg.period}"> seconds</label>
@@ -811,7 +811,7 @@ async function loadRepositories(input){
 async function saveSource(e){
  e.preventDefault()
  if($('#source').value==='demo')return applySettings(e)
- const input=$('#repoUrl'),button=$('#saveSource'),message=$('#simSaved')
+ const input=$('#repoUrl'),button=$('#saveSourceButton'),message=$('#simSaved')
  if(button.disabled)return
  if(input.disabled){message.textContent="Loading saved URLs…";return}
  const gps=$('#positionSource').value==='gps'
