@@ -1,0 +1,10 @@
+{
+  "name": "Taiwan MPB AIS",
+  "endpoint": "https://mpbais.motcmpb.gov.tw/aismpb/tools/geojsonais.ashx",
+  "parser": "parsers/mpb.mjs",
+  "headers": {
+    "Accept": "application/json",
+    "Referer": "https://mpbais.motcmpb.gov.tw/aismpb/",
+    "X-Requested-With": "XMLHttpRequest"
+  }
+}

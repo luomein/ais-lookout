@@ -1,0 +1,1 @@
+CREATE TABLE pin_settings (scope TEXT PRIMARY KEY NOT NULL, settings TEXT NOT NULL);
