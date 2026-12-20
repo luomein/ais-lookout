@@ -8,6 +8,15 @@ const elements={}
 globalThis.document={querySelector:s=>elements[s]??={style:{},clientWidth:850,clientHeight:620,getContext:()=>ctx}}
 Object.assign(globalThis,{fetch:async()=>({ok:true,json:async()=>({saved:true})}),devicePixelRatio:2,window:{},localStorage:{},setInterval:()=>0})
 await new (Object.getPrototypeOf(async()=>{}).constructor)('assert',fs.readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]+`
+const repoInput=$('#repoUrl'),recentRepos=$('#repoHistory')
+recentRepos.parentElement={}
+showRepositories(repoInput,{urls:[]})
+assert.equal(recentRepos.parentElement.hidden,true)
+assert.equal(repoInput.value,'')
+showRepositories(repoInput,{urls:['latest','previous']})
+assert.equal(recentRepos.parentElement.hidden,false)
+assert.equal(recentRepos.value,'latest')
+assert.equal(repoInput.value,'latest')
 assert.equal(targets.length,13)
 assert.match($('#liveControls').innerHTML,/<circle [^>]*fill="#ff4545"/)
 assert.match($('#speedKey').innerHTML,/>15</)
