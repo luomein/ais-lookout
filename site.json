@@ -6,5 +6,27 @@
     "Accept": "application/json",
     "Referer": "https://mpbais.motcmpb.gov.tw/aismpb/",
     "X-Requested-With": "XMLHttpRequest"
+  },
+  "attribution": "Taiwan Maritime and Port Bureau",
+  "license": "Check provider terms before use",
+  "mapping": {
+    "version": 1,
+    "rows": "features",
+    "timeFormat": "local",
+    "offset": "+08:00",
+    "speedUnit": "kn",
+    "fields": {
+      "id": "properties.MMSI",
+      "x": "geometry.coordinates.0",
+      "y": "geometry.coordinates.1",
+      "n": "properties.ShipName",
+      "s": "properties.SOG",
+      "c": "properties.COG",
+      "type": "properties.Ship_and_Cargo_Type",
+      "heading": "properties.True_Heading",
+      "alternateHeading": "properties.TrueHeading",
+      "d": "properties.Destination",
+      "time": "properties.Record_Time"
+    }
   }
 }

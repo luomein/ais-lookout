@@ -64,3 +64,5 @@ Before publishing source, omit deployment-specific project identifiers, private 
 In Configuration → Data Source → Git repo, enter a public GitHub URL such as https://github.com/luomein/ais-lookout.git and save. The server reads site.json from the default branch on save. Saving again refreshes that snapshot. History is shared across this installation and the most recently saved URL is first. Demo traffic leaves it unchanged. Restrict write access to trusted users.
 
 The parser path must match the installed parser. The endpoint must match the deployed site.json endpoint or an HTTPS URL in its optional allowedEndpoints array. Only the primary endpoint receives the deployment headers. Remote scripts and headers are ignored. Deploy reviewed code to install a new parser. Apply migration 0005_repository_history.sql before upgrading.
+
+For the native app, see [iOS provider configuration](IOS-FEEDS.md).
