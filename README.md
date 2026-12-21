@@ -4,7 +4,7 @@ Single-owner AIS vessel tracking. Each installation has its own database. Everyo
 
 ## Data Source
 
-A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo reads a compatible site.json from a public GitHub repository. See Generic AIS providers below. Select Device GPS for the optional own-transponder exclusion and worldwide fallback picker, or Vessel MMSI for the feed search. The manual fallback is a display center only.
+A new browser starts with Demo traffic and own MMSI 416001234. Existing browsers retain saved choices. Git repo reads a compatible site.json from a public GitHub repository. See Generic AIS providers below. Select Device GPS, Vessel MMSI or Fixed position. Fixed position accepts signed decimal degrees or a point on the world map. Range and alarms use that point. Only eligible pinned vessels are recorded.
 
 ### Optional legacy server parser
 

@@ -121,14 +121,14 @@ function initialPins(){
 let recording=null,loadId=0
 function saveStatus(){
  const el=$('#saved')
- if(el)el.textContent=!recording?'':recording.failed?'Save failed · '+recording.failed+' unsaved frames':recording.pending?'Saving tracks…':recording.saved?recording.saved+' frames saved · My vessel + eligible pins':'Waiting for position to save'
+ if(el)el.textContent=!recording?'':recording.failed?'Save failed · '+recording.failed+' unsaved frames':recording.pending?'Saving tracks…':recording.saved?recording.saved+' frames saved · '+(cfg.mode==='fixed'?'Eligible pins':'My vessel + eligible pins'):cfg.mode==='fixed'?'Waiting for eligible pins':'Waiting for position to save'
 }
 async function storeFrame(vs,t){
  const session=recording
  if(!session||state!=='tracking' )return
  const saved=vs.filter(v=>v===own||Object.hasOwn(pins,v.id))
  if(!saved.length)return
- const body=JSON.stringify({seq:++session.seq,t,ownId:session.ownId,vs:saved})
+ const body=JSON.stringify({seq:++session.seq,t,ownId:session.ownId==='FIXED'?null:session.ownId,vs:saved})
  session.pending++;saveStatus()
  for(let attempt=0;attempt<3;attempt++){
   try{
@@ -355,7 +355,7 @@ async function enableSound(test=false){
 }
 function settingSummaries(){
  if(tab!=='Configuration')return
- $('#simBrief').textContent=cfg.mode==='gps'?'Git repo · GPS'+(cfg.gpsMmsi?' · '+cfg.gpsMmsi:''):(demo()?'Demo traffic':'Git repo')+' · '+cfg.id
+ $('#simBrief').textContent=cfg.mode==='fixed'?'Fixed position · '+cfg.point.y+', '+cfg.point.x:cfg.mode==='gps'?'Git repo · GPS'+(cfg.gpsMmsi?' · '+cfg.gpsMmsi:''):(demo()?'Demo traffic':'Git repo')+' · '+cfg.id
  $('#alarmBrief').textContent=alarm.on?'On · '+alarm.radius+' nm · Every '+alarm.repeat+' min':'Off'
  $('#intervalBrief').textContent=cfg.period+' s'
 }
@@ -433,14 +433,14 @@ function displayAlarm(){
 }
 setInterval(()=>{if(alarm.on&&state==='tracking')displayAlarm()},1000)
 
-function init(){ackUntil.clear();recording=null;pins=initialPins();if(typeof location!=='undefined'&&location.protocol!=='file:')syncPins();frames=[];own=null;fleet=[];notice='';step=0;if(demo())for(let i=-32;i<=0;i++)record(simulate(i),Date.now()+i*6000)}
+function init(){ackUntil.clear();recording=null;pins=initialPins();if(typeof location!=='undefined'&&location.protocol!=='file:')syncPins();frames=[];own=fixedCenter();fleet=[];notice='';step=0;if(demo())for(let i=-32;i<=0;i++)record(simulate(i),Date.now()+i*6000)}
 let recentGPSFleet=[]
 function filterOwnAIS(all){
  return cfg.gpsMmsi?all.filter(v=>v.id!==cfg.gpsMmsi):all
 }
 function record(all,t){
  if(cfg.mode==='gps'){recentGPSFleet=all;all=filterOwnAIS(all)}
- own=all.find(v=>v.id===cfg.id);fleet=all;alarmFix=t;scanAlarm()
+ own=fixedCenter()||all.find(v=>v.id===cfg.id);fleet=all;alarmFix=t;scanAlarm()
  if(!own)notice=cfg.mode==='gps'?'Only outside-range pins can record until location is available.':'Own MMSI missing from AIS · Only outside-range pins can record.'
  let vs=all.filter(v=>pins[v.id]||(own&&pos(v,own)[2]<=cfg.range))
  if(!vs.length)return
@@ -465,7 +465,7 @@ function drawGPS(){
  const age=gpsFix?Math.max(0,Math.floor((Date.now()-gpsFix.timestamp)/1000)):0
  const fix=gpsFix?' · '+(Number.isFinite(gpsFix.accuracy)?'±'+Math.ceil(gpsFix.accuracy)+' m · ':'')+age+' s ago':''
  const label=tracking?gpsStatus:state==='ready'?'Ready · Press Start':state==='paused'?'Paused':'Stopped'
- const text=(liveCenter()?.manual?'Fallback active · ':'')+'GPS · '+label+(tracking&&gpsPermission?' · Permission: '+gpsPermission:'')+(tracking?fix:'')
+ const text='GPS · '+label+(tracking&&gpsPermission?' · Permission: '+gpsPermission:'')+(tracking?fix:'')
  if(el.textContent!==text)el.textContent=text
  el.style.color=tracking&&gpsStatus!=='Connected'?'#ffcb86':mint
  $('#retryGPS').hidden=!tracking||gpsStatus==='Connected'
@@ -549,7 +549,7 @@ function control(k,redraw=true){
  if(cfg.mode==='gps'&&!gps)notice+=' Waiting for device location.'
  if(last&&Date.now()-last>cfg.period*1000+60000)latest=[]
  if(latest.length||gps)record(gps?[gps,...latest]:latest,Date.now())
- else{recentGPSFleet=[];own=null;fleet=[];alarmFix=0;scanAlarm()}
+ else{recentGPSFleet=[];own=fixedCenter();fleet=[];alarmFix=0;scanAlarm()}
  refresh()}
  if(cfg.mode==='gps'){
   own=null;fleet=[]
@@ -601,7 +601,7 @@ function go(t){loadId++;replay=null;tab=t;render()}
 function render(){
  displayAlarm()
  $('nav').innerHTML=['Live','Vessels','Configuration'].map(t=>'<button class="'+(t===tab?'active':'')+'" onclick="go(this.textContent)">'+icon(t)+t+'</button>').join('')
- $('#badge').innerHTML='<i class=dot></i>'+({demo:'Demo traffic',gps:'Device GPS',ais:'AIS vessel'})[cfg.mode]
+ $('#badge').innerHTML='<i class=dot></i>'+({demo:'Demo traffic',gps:'Device GPS',fixed:'Fixed position',ais:'AIS vessel'})[cfg.mode]
  if(tab==='Configuration'){
  main.innerHTML=`<section class="pad form"><h2>Configuration</h2><details class=configGroup id=database><summary><span>Database</span><span class=settingValue id=dbBrief></span></summary><div class=row><button type=button onclick="loadUsage()">Refresh usage</button></div><div id=usage role=status></div></details>
  <details class=configGroup><summary><span>Proximity alarm</span><span class=settingValue id=alarmBrief></span></summary>${alarmSettings()}</details>
@@ -618,14 +618,19 @@ function render(){
  <p class=small id=repoInfo>Choose a repository to read its site.json settings.</p>
  <button type=button id=previewFeed onclick="connectSource(true)">Preview feed</button>
  <p class=small>Preview loads vessel reports without saving. Saving changes the provider for all devices using this database.</p>
- <label>Center on <select id=positionSource onchange="settings()"><option value=gps>Device GPS</option><option value=ais>Vessel MMSI</option></select></label>
+ <label>Center on <select id=positionSource onchange="settings()"><option value=gps>Device GPS</option><option value=ais>Vessel MMSI</option><option value=fixed>Fixed position</option></select></label>
  <div id=gpsIdentity><label>My vessel’s MMSI (optional) <input id=gpsMmsi style="width:160px" inputmode=numeric pattern="[0-9]{9}" maxlength=9 placeholder="9 digits" value="${esc(cfg.gpsMmsi||'')}"></label>
  <p>Use your own transponder’s MMSI to hide its AIS report from Live, recording and proximity alarms. Device GPS remains your position. Leave blank to show all targets.</p>
- <h3 class=line>Fallback position</h3>
- <p class=small>Tap the map to set a center when GPS is unavailable. Zoom in and tap again to refine it. This point is for display only. GPS recording and proximity alarms require a live fix.</p>
+ </div>
+ <div id=fixedOptions hidden>
+ <p>Enter decimal degrees or tap the map. Use negative values for south and west. Distances and alarms use this point. Only eligible pins are recorded.</p>
+ <div class="row wrap" style="margin-bottom:12px">
+ <label>Latitude <input id=fixedLat type=number min="-90" max="90" step=any placeholder="−90 to 90" style="width:135px" oninput="readPoint(true)"></label>
+ <label>Longitude <input id=fixedLon type=number min="-180" max="180" step=any placeholder="−180 to 180" style="width:145px" oninput="readPoint(true)"></label>
+ </div>
  <div class="row wrap" style="margin-bottom:10px"><button type=button onclick="zoomPicker(0)">World</button><button type=button onclick="zoomPicker(1)">Taiwan</button><button type=button onclick="if(draftPoint)zoomPicker(4)">Center on selection</button></div>
- <div style="max-width:520px"><canvas id=twPicker width=720 height=600 style="display:block;width:100%;height:auto;border-radius:12px;cursor:crosshair" aria-label="World coastline, select fallback position" onclick="pickPosition(event)"></canvas>
- <div class="row between wrap" style="margin:10px 0"><output id=picked></output><div class=row><button type=button id=zoomOut aria-label="Zoom out" onclick="zoomPicker(viewport.z<=2?0:viewport.z/2)">−</button><button type=button id=zoomIn aria-label="Zoom in" onclick="zoomPicker(viewport.z?viewport.z*2:2)">+</button><button type=button id=clearPoint onclick="draftPoint=null;zoomPicker(1);$('#simSaved').textContent='Save settings to clear the fallback.'">Clear</button></div></div>
+ <div style="max-width:520px"><canvas id=twPicker width=720 height=600 style="display:block;width:100%;height:auto;border-radius:12px;cursor:crosshair" aria-label="World coastline, select fixed position" onclick="pickPosition(event)"></canvas>
+ <div class="row between wrap" style="margin:10px 0"><output id=picked></output><div class=row><button type=button id=zoomOut aria-label="Zoom out" onclick="zoomPicker(viewport.z<=2?0:viewport.z/2)">−</button><button type=button id=zoomIn aria-label="Zoom in" onclick="zoomPicker(viewport.z?viewport.z*2:2)">+</button><button type=button id=clearPoint onclick="draftPoint=null;fillPoint();zoomPicker(0)">Clear</button></div></div>
  <small>North Up · Natural Earth</small></div></div>
  <div id=options><p>Choose a vessel from the configured feed to follow its reported position.</p><label>Own MMSI <input style="width:160px" id=mmsi inputmode=numeric pattern="[0-9]{9}" required maxlength=9 value="${esc(cfg.mode==='ais'?cfg.id:cfg.feedId||'')}"></label><div id=lookup><input type=search id=query aria-label="Find AIS vessel" placeholder="Search by vessel name or MMSI" oninput="matchesForQuery()"><div class="row wrap alarmFields"><label>Sort <select id=sortBy onchange="matchesForQuery()"><option value=time>Most recent</option><option value=speed>Fastest first</option></select></label><label>船舶種類 <select id=typeFilter onchange="matchesForQuery()"><option value="">All vessel types</option></select></label></div><p id=resultInfo role=status></p><div id=matches></div></div></div><p class=small>Device GPS and Vessel MMSI share pinned vessels. Demo traffic uses separate pins and recordings.</p></div>
  <button id=saveSourceButton class=primary>Save data source</button> <output id=simSaved></output></form></details>
@@ -633,8 +638,8 @@ function render(){
  <form onsubmit="event.preventDefault();period($('#configInterval'));settingSummaries();$('#intervalSaved').textContent='Interval saved'">
  <label>Request AIS every <input id=configInterval style="width:96px" type=number min=30 max=3600 required value="${cfg.period}"> seconds</label>
  <p>30–3600 seconds · Default 60 seconds</p>
- <button class=primary>Save interval</button> <output id=intervalSaved></output></form><div class=line><p>Individual reports may be delayed. Start saves your position and eligible pinned vessels to the private database. Keep this page open to record. Stop ends the session. For observation only, not for navigation.</p></div></details></section>`
- approvedSource=null;reports=[];resetPicker();settingSummaries();loadUsage();showMuted();$('#source').value=demo()?'demo':'repo';$('#positionSource').value=cfg.mode==='ais'?'ais':'gps';settings();return}
+ <button class=primary>Save interval</button> <output id=intervalSaved></output></form><div class=line><p>Individual reports may be delayed. Start saves eligible pinned vessels and your position when using GPS or Vessel MMSI to the private database. Keep this page open to record. Stop ends the session. For observation only, not for navigation.</p></div></details></section>`
+ approvedSource=null;reports=[];resetPicker();settingSummaries();loadUsage();showMuted();$('#source').value=demo()?'demo':'repo';$('#positionSource').value=demo()?'gps':cfg.mode;settings();return}
  if(tab==='Vessels'&&!replay){main.innerHTML=`<section class="pad form"><div class="row between"><h2>Vessels</h2><button class=plain onclick="go('Vessels')">Refresh</button></div>
  <p>Choose a session to replay all recorded vessels. Times are shown in Taiwan time.</p>
  <div class="row sessionBar"><select aria-label="Session" id=sessions onchange="selectSession()"><option value="">Current session</option></select><button class=primary onclick="openSession($('#sessions').value)">Go</button><button id=rename disabled onclick="editName()">Rename</button><button disabled id=archiveBtn onclick="confirmDelete(true)">Archive</button><button disabled id=deleteBtn onclick="confirmDelete()">Delete</button></div>
@@ -751,10 +756,29 @@ async function lookup(){
  populateReports(v)
  }catch{info.textContent='AIS lookup unavailable. You can still enter an MMSI.'}
 }
+function fixedCenter(){
+ return cfg.mode==='fixed'&&cfg.point?{...cfg.point,manual:true,n:'Fixed position'}:null
+}
+function fillPoint(){
+ $('#fixedLat').value=draftPoint?.y??''
+ $('#fixedLon').value=draftPoint?.x??''
+}
+function readPoint(redraw=false){
+ const a=String($('#fixedLat').value??'').trim(),b=String($('#fixedLon').value??'').trim()
+ const x=Number(b),y=Number(a)
+ draftPoint=a&&b&&Math.abs(x)<=180&&Math.abs(y)<=90?{x,y}:null
+ if(redraw){
+  if(draftPoint)zoomPicker(viewport.z||2)
+  else paintPicker()
+  $('#simSaved').textContent=draftPoint?'Save data source to use this point.':'Enter both coordinates or tap the map.'
+ }
+ return draftPoint
+}
 let draftPoint,viewport
 function resetPicker(){
- draftPoint=cfg.fallback||null
- zoomPicker(draftPoint?2:1)
+ draftPoint=cfg.point||cfg.fallback||null
+ fillPoint()
+ zoomPicker(draftPoint?2:0)
 }
 function mapPoint(u,v){
  let x=viewport.x+(u-.5)*720/viewport.sx
@@ -772,7 +796,7 @@ function pickPosition(e){
  const p=mapPoint((e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height)
  if(Math.abs(p.y)>90)return
  draftPoint={x:+p.x.toFixed(5),y:+p.y.toFixed(5)}
- paintPicker()
+ fillPoint();paintPicker()
  $('#simSaved').textContent='Save settings to use this position.'
 }
 function paintPicker(){
@@ -794,14 +818,10 @@ function paintPicker(){
   g.fillStyle='#ffbe65';g.beginPath();g.arc(a,b,4,0,Math.PI*2);g.fill()
  }
  g.restore()
- $('#picked').textContent=draftPoint?Math.abs(draftPoint.y).toFixed(5)+'° '+(draftPoint.y<0?'S':'N')+' · '+Math.abs(draftPoint.x).toFixed(5)+'° '+(draftPoint.x<0?'W':'E'):'No fallback selected'
+ $('#picked').textContent=draftPoint?Math.abs(draftPoint.y).toFixed(5)+'° '+(draftPoint.y<0?'S':'N')+' · '+Math.abs(draftPoint.x).toFixed(5)+'° '+(draftPoint.x<0?'W':'E'):'No selection'
  $('#zoomIn').disabled=!draftPoint||z>=64
  $('#zoomOut').disabled=z===0
  $('#clearPoint').disabled=!draftPoint
-}
-function liveCenter(){
- if(cfg.mode!=='gps'||own||!cfg.fallback)return own
- return {...cfg.fallback,manual:true,n:'Fallback position'}
 }
 let approvedSource
 function clearPreview(){
@@ -880,9 +900,11 @@ async function saveSource(e){
  const input=$('#repoUrl'),button=$('#saveSourceButton'),message=$('#simSaved')
  if(button.disabled)return
  if(input.disabled){message.textContent="Loading saved URLs…";return}
+ const fixed=$('#positionSource').value==='fixed'
+ if(fixed&&!readPoint()){message.textContent='Enter valid latitude and longitude or tap the map.';return}
  const gps=$('#positionSource').value==='gps'
- const id=$(gps?'#gpsMmsi':'#mmsi').value.trim()
- if((!gps||id)&&(!/^[0-9]{9}$/.test(id)||id==='000000000'))return alert('Enter a nonzero nine-digit MMSI.')
+ const id=fixed?'':$(gps?'#gpsMmsi':'#mmsi').value.trim()
+ if(!fixed&&(!gps||id)&&(!/^[0-9]{9}$/.test(id)||id==='000000000'))return alert('Enter a nonzero nine-digit MMSI.')
  if(state==='tracking'||state==='paused')return alert('Stop the current session before changing providers.')
  const data=await connectSource(false)
  if(!data)return
@@ -890,7 +912,7 @@ async function saveSource(e){
  save()
  if(!demo()){halt();state='ready';init()}
  applySettings(e)
- if(!gps)lookup()
+ if(!gps&&!fixed)lookup()
 }
 function settings(){
  const input=$('#repoUrl')
@@ -902,29 +924,33 @@ function settings(){
  }
  if(input.dataset)input.dataset.demo=input.required?'0':'1'
  const demoMode=$('#source').value==='demo',gps=!demoMode&&$('#positionSource').value==='gps'
+ const fixed=!demoMode&&$('#positionSource').value==='fixed'
+ $('#fixedOptions').hidden=!fixed
+ for(const el of [$('#fixedLat'),$('#fixedLon')]){el.disabled=!fixed;el.required=fixed}
  $('#demoOptions').hidden=$('#demoMmsi').disabled=!demoMode
  $('#repoOptions').hidden=$('#positionSource').disabled=demoMode
  $('#gpsIdentity').hidden=$('#gpsMmsi').disabled=!gps
- $('#options').hidden=$('#lookup').hidden=$('#mmsi').disabled=demoMode||gps
+ $('#options').hidden=$('#lookup').hidden=$('#mmsi').disabled=demoMode||gps||fixed
  $('#simSaved').textContent=''
- if(!demoMode&&!gps&&!reports.length)$('#resultInfo').textContent='Preview the feed to search vessels.'
+ if(!demoMode&&!gps&&!fixed&&!reports.length)$('#resultInfo').textContent='Preview the feed to search vessels.'
 }
 function applySettings(e){
  e.preventDefault()
  const mode=$('#source').value==='demo'?'demo':$('#positionSource').value
- const id=mode==='gps'?'GPS':$(mode==='demo'?'#demoMmsi':'#mmsi').value.trim()
- if(mode!=='gps'&&!/^[0-9]{9}$/.test(id))return alert('Enter a nine-digit MMSI.')
+ if(mode==='fixed'&&!readPoint())return alert('Choose a valid position.')
+ const id=mode==='fixed'?'FIXED':mode==='gps'?'GPS':$(mode==='demo'?'#demoMmsi':'#mmsi').value.trim()
+ if(mode!=='fixed'&&mode!=='gps'&&!/^[0-9]{9}$/.test(id))return alert('Enter a nine-digit MMSI.')
  if(id==='000000000'||mode==='demo'&&sample.some((_,i)=>i&&+id===416100000+i))return alert('Choose a unique, nonzero MMSI.');if(mode==='gps'){
  const mmsi=$('#gpsMmsi').value.trim()
  if(mmsi&&(!/^[0-9]{9}$/.test(mmsi)||mmsi==='000000000'))return alert('Enter a nonzero nine-digit MMSI or leave it blank.')
- cfg.fallback=draftPoint||null
  cfg.gpsMmsi=mmsi
  if(cfg.mode==='gps'){save();fleet=filterOwnAIS(recentGPSFleet);scanAlarm()}
 }
+if(mode==='fixed'){cfg.point={...draftPoint};delete cfg.fallback;if(cfg.mode==='fixed'){save();init()}}
 if(mode==='demo')cfg.demoId=id
  if(mode==='ais')cfg.feedId=id
  if(mode!==cfg.mode||cfg.id!==id){const resume=state==='tracking'&&mode==='ais'&&cfg.mode==='ais';halt();cfg.mode=mode;cfg.id=id;save();state='ready';init();if(resume)control('Start',false)
- $('#badge').innerHTML='<i class=dot></i>'+({demo:'Demo traffic',gps:'Device GPS',ais:'AIS vessel'})[cfg.mode]
+ $('#badge').innerHTML='<i class=dot></i>'+({demo:'Demo traffic',gps:'Device GPS',fixed:'Fixed position',ais:'AIS vessel'})[cfg.mode]
  showMuted();displayAlarm()}
  settingSummaries();$('#simSaved').textContent='Settings saved'
 }
@@ -1100,7 +1126,7 @@ function openRecorded(id,i){
 function rows(){
  showPinMessage();const owner=cfg.id
  let history=new Map;for(let f of frames)for(let v of f.vs)history.set(v.id,{...v,last:f.t})
- let ids=[...new Set([cfg.id,...Object.keys(pins),...history.keys(),...archives.keys()])]
+ let ids=[...new Set([...(cfg.mode==='fixed'?[]:[cfg.id]),...Object.keys(pins),...history.keys(),...archives.keys()])]
  $('#rows').innerHTML=['My vessel','Pinned','Other recorded vessels'].map((title,i)=>{
  let list=ids.filter(id=>(id===owner?0:Object.hasOwn(pins,id)?1:2)===i)
  return !list.length?'':'<h3 class=line>'+title+'</h3>'+list.map(id=>{
@@ -1142,9 +1168,9 @@ const plotId=()=>replay?replay.center?null:replay.ownId:cfg.id
 setInterval(()=>{if(!replay?.run)return;if(replay.i===replay.data.length-1)replay.run=false;else replay.i++;refresh()},350)
 function refresh(){
  if(tab==='Configuration')return;if(!replay&&tab==='Vessels'){rows();return}
- drawGPS();showPinMessage();saveStatus();countdown();let f=replay?.data[replay.i],o=f?replay.center||f.vs.find(v=>v.id===replay.ownId):liveCenter(),vs=f?f.vs:fleet
+ drawGPS();showPinMessage();saveStatus();countdown();let f=replay?.data[replay.i],o=f?replay.center||f.vs.find(v=>v.id===replay.ownId):own,vs=f?f.vs:fleet
  $('#tip').hidden=true;if(f){$('#toggle').textContent=replay.run?'Pause':'Play';$('#toggle').onclick=()=>{if(!replay.run&&replay.i===replay.data.length-1)replay.i=0;replay.run=!replay.run;refresh()};$('.base input').value=replay.i}
- $('#message').textContent=f?'':o?.manual?'Manual center · Waiting for GPS · Proximity alarms inactive':notice
+ $('#message').textContent=f?'':notice
  const nearby=o?vs.filter(v=>v!==o).map(v=>({v,d:pos(v,o)[2]}))
   .filter(({d})=>d<=plotRange()).sort((a,b)=>a.d-b.d||a.v.id.localeCompare(b.v.id)):[]
  const visible=nearby.map(({v})=>v)
@@ -1152,7 +1178,7 @@ function refresh(){
  $('#status').innerHTML='<span class=row style="color:'+mint+'"><i class=dot></i>'+(f?'Replay · '+clock(f.t):state[0].toUpperCase()+state.slice(1))+'</span>'
  $('#count').textContent=nearby.length+' in range'
  const summary=$('#ownLine')
- summary.innerHTML=o?.manual?`<b style="color:#ffbe65">Fallback position</b><span>${o.y.toFixed(5)}° N · ${o.x.toFixed(5)}° E</span>`:replay?.center?`<b>Track overview</b><span>North Up · Distances from plot center</span><button class=plain onclick="range(fitTracks(replay.data).range)">Fit tracks</button>`:
+ summary.innerHTML=o?.manual?`<b style="color:#ffbe65">Fixed position</b><span>${Math.abs(o.y).toFixed(5)}° ${o.y<0?'S':'N'} · ${Math.abs(o.x).toFixed(5)}° ${o.x<0?'W':'E'}</span>`:replay?.center?`<b>Track overview</b><span>North Up · Distances from plot center</span><button class=plain onclick="range(fitTracks(replay.data).range)">Fit tracks</button>`:
  `<b>${icon('arrow',true)} ${esc(o?.n||'My vessel')}</b><span>${plotId()==='GPS'?'Device GPS':'MMSI '+plotId()}</span><span>SOG <strong>${speed(o)} kn</strong></span><span>COG <strong>${course(o)}</strong></span><span>${o?Math.abs(o.y).toFixed(4)+'° '+(o.y<0?'S':'N')+'  '+Math.abs(o.x).toFixed(4)+'° '+(o.x<0?'W':'E'):'Awaiting position'}</span>${o?.time?'<span class=stamp>AIS · '+esc(o.time)+' TW · '+reportAge(o,f?.t)+'</span>':''}`
  const list=$('#nearby'),stamp=f||demo()?0:aisUpdated
  const scroll=stamp&&stamp!==list.snapshotTime?0:list.scrollTop
@@ -6128,8 +6154,8 @@ function drawLand(g,o,r,project,span){
 function draw(o,vs,history){
  const maxSpeed=speedScale(vs)
  const heading=bearing(o),up=cfg.bow&&heading!=null?heading:0
- $('#bow').disabled=!!replay?.center;$('#north').ariaPressed=String(!cfg.bow||!!replay?.center)
- $('#bow').ariaPressed=String(!!cfg.bow&&!replay?.center)
+ $('#bow').disabled=!!replay?.center||!!o?.manual;$('#north').ariaPressed=String(!cfg.bow||$('#bow').disabled)
+ $('#bow').ariaPressed=String(!!cfg.bow&&!$('#bow').disabled)
  $('#basis').textContent=replay?.center?'Track overview':!cfg.bow?'':heading==null?'No direction · North Up':heading===o.heading?'True heading':'Using course over ground'
  $('canvas').ariaLabel=(cfg.bow&&heading!=null?'Head-up':'North-up')+' vessel plot'
 
